@@ -1,7 +1,7 @@
 # Feature status
 
 Statuses: **Implemented** (code + test + wired UI + audit), **Partial**, **Mocked**, **Not implemented**.
-Updated: 27 Nov 2026 — end of Phase 1.
+Updated: 27 Nov 2026 — end of Phase 2.
 
 ## Platform and phases
 
@@ -12,6 +12,8 @@ Updated: 27 Nov 2026 — end of Phase 1.
 | WhatsApp `hello_world` to own phone | Not implemented | Needs Meta developer account (user action) |
 | Phase 1 schema + Alembic migration | Implemented | 24 tables; `alembic upgrade head` on fresh SQLite |
 | Phase 1 training pipeline | Implemented | `python -m app.ml.train`; `tests/test_ml.py` |
+| Neon database migrated and seeded | Implemented | 2 migrations applied; 5 departments, 5 demo accounts |
+| Phase 2 scoring / explanation / bands / U07 | Implemented | `tests/test_explain.py`, `tests/test_phase2_api.py` (31 tests green); HTTP smoke on Neon |
 
 ## Model results (held-out test split, 14,948 encounters, patient-grouped)
 
@@ -35,11 +37,14 @@ Confirms spec §7.4: PRD fixed cutoffs would flag almost nobody, so percentile b
 
 | ID | Feature | Status |
 |---|---|---|
-| F01 | Login, roles, RBAC | Not implemented (Phase 3) |
+| F01 | Login, roles, RBAC | Partial — JWT httpOnly cookie, bcrypt, `require_role()`, login/me/logout, login UI; department scoping pending (Phase 3) |
 | F02 | Patients, encounters, CSV import | Partial — tables only |
-| F03 | Score, explain, bands, KPIs | Partial — scoring + bands in `ml/predict.py`, no API yet |
+| F03 | Score, explain, bands, KPIs | Partial — score/latest/explanations/batch APIs, path explainer (exact, labelled), × baseline, percentile bands; KPIs pending |
 | F04 | Clinician review queue | Partial — tables only |
-| U07 | Threshold tuner | Partial — threshold table artifact saved |
+| U03 | Confidence and completeness | Implemented (backend) — tree spread + completeness badge stored per prediction; UI in Brief (Phase 3) |
+| U05 | Medication-change radar | Implemented (backend) — flags stored per prediction; UI in Brief (Phase 3) |
+| U07 | Threshold tuner | Implemented — threshold-table API, audited band saves, tuner page |
+| U11 | Decision Receipts (hash chain) | Partial — hash-chained `audit_logs`, `/api/audit-logs/verify`, tamper test; plan diff pending |
 | U08 | Clinical Brief | Not implemented |
 | U09 | Discharge Passport | Partial — tables only |
 | U13 | Consent and STOP | Partial — tables only |

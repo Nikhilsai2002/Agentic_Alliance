@@ -1,0 +1,56 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { api, ApiError } from "./api";
+
+export type Role = "admin" | "clinician" | "coordinator" | "leader";
+export interface User {
+  id: number;
+  email: string;
+  full_name: string;
+  role: Role;
+  department_id: number | null;
+  is_senior: boolean;
+}
+
+interface AuthState {
+  user: User | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api<{ user: User }>("/api/auth/me")
+      .then((r) => setUser(r.user))
+      .catch((e) => {
+        if (!(e instanceof ApiError && e.status === 401)) console.error(e);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const r = await api<{ user: User }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    setUser(r.user);
+  }, []);
+
+  const logout = useCallback(async () => {
+    await api("/api/auth/logout", { method: "POST" });
+    setUser(null);
+  }, []);
+
+  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthState {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth outside AuthProvider");
+  return ctx;
+}

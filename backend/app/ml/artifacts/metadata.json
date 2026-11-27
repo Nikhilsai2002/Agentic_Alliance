@@ -1,6 +1,6 @@
 {
   "model_version": "rf-20261127-150t",
-  "trained_at": "2026-11-27T13:57:02.810878+00:00",
+  "trained_at": "2026-11-27T14:29:01.840566+00:00",
   "git_hash": "unknown (git not installed)",
   "dataset": "UCI Diabetes 130-US Hospitals 1999-2008 (id 296)",
   "seed": 42,
@@ -131,6 +131,13 @@
     "test": 14948
   },
   "calibration_method": "sigmoid",
+  "confidence": {
+    "measure": "coefficient of variation of per-tree probabilities",
+    "p50": 0.494756551202025,
+    "p80": 0.5923331624548024,
+    "min_completeness_higher": 0.9,
+    "min_completeness_moderate": 0.75
+  },
   "bands": {
     "mode": "percentile",
     "high_top_fraction": 0.1,

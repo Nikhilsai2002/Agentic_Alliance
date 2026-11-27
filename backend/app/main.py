@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__, errors
 from app.config import get_settings
 from app.ml import predict
-from app.routes import health
+from app.routes import audit, auth, health, model, predictions
 from app.state import runtime
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -39,7 +39,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     errors.install(app)
-    app.include_router(health.router)
+    for r in (health, auth, predictions, model, audit):
+        app.include_router(r.router)
     return app
 
 

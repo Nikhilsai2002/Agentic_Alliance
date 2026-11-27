@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-change-me"
     cron_secret: str = "dev-cron-secret"
     cors_origins: str = "http://localhost:5173"
+    cookie_secure: bool = False  # true on HTTPS hosts
 
     # Behaviour
     demo_mode: bool = True

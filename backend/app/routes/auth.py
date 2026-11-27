@@ -1,0 +1,52 @@
+"""PRD auth endpoints: POST /api/auth/login, GET /api/auth/me, POST /api/auth/logout."""
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.db import get_db
+from app.models import User
+from app.security import COOKIE_NAME, TOKEN_HOURS, create_token, current_user, verify_password
+from app.services import audit_chain
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+def user_out(u: User) -> dict:
+    return {
+        "id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role.value,
+        "department_id": u.department_id, "is_senior": u.is_senior,
+    }
+
+
+@router.post("/login")
+def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+    if not user or not user.is_active or not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, {"code": "invalid_credentials",
+                                  "message": "Email or password is incorrect"})
+    token = create_token(user)
+    response.set_cookie(
+        COOKIE_NAME, token, httponly=True, secure=get_settings().cookie_secure,
+        samesite="lax", max_age=TOKEN_HOURS * 3600, path="/",
+    )
+    audit_chain.record(db, user, "auth.login", "user", user.id)
+    db.commit()
+    return {"user": user_out(user)}
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    return {"user": user_out(user)}
+
+
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"ok": True}

@@ -219,6 +219,7 @@ class RiskPrediction(Base):
     drivers_json: Mapped[list | None] = mapped_column(JSON)
     confidence_json: Mapped[dict | None] = mapped_column(JSON)
     medication_flags_json: Mapped[list | None] = mapped_column(JSON)
+    is_latest: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
 
 

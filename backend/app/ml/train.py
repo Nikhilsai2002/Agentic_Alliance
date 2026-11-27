@@ -30,6 +30,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from app import clock
 from app.ml import paths
 from app.ml.calibrate import IsotonicCalibrator, PlattCalibrator
+from app.ml.explain_path import tree_spread_batch
 from app.ml.features import (
     CATEGORICAL,
     DEATH_OR_HOSPICE_DISPOSITIONS,
@@ -262,6 +263,16 @@ def main(trees: int = 150, seed: int = 42) -> dict:
     high_cut = float(np.quantile(p_te, 0.90))
     med_cut = float(np.quantile(p_te, 0.70))
 
+    # U03: reference distribution of per-tree disagreement on the test split
+    spread = tree_spread_batch(rf, X.iloc[te])
+    confidence_ref = {
+        "measure": "coefficient of variation of per-tree probabilities",
+        "p50": float(np.quantile(spread, 0.50)),
+        "p80": float(np.quantile(spread, 0.80)),
+        "min_completeness_higher": 0.90,
+        "min_completeness_moderate": 0.75,
+    }
+
     version = f"rf-{clock.now():%Y%m%d}-{trees}t"
     metadata = {
         "model_version": version,
@@ -279,6 +290,7 @@ def main(trees: int = 150, seed: int = 42) -> dict:
         "cohort": counts,
         "splits": {"train": int(len(tr)), "calibration": int(len(ca)), "test": int(len(te))},
         "calibration_method": platt.method,
+        "confidence": confidence_ref,
         "bands": {
             "mode": "percentile",
             "high_top_fraction": 0.10, "medium_next_fraction": 0.20,

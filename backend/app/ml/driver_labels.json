@@ -1,0 +1,37 @@
+{
+  "_note": "Plain-language driver sentences. They state model behaviour, not medical causes (spec §7.5).",
+  "features": {
+    "age_mid": {"label": "Age band", "raw": "age"},
+    "gender": {"label": "Sex recorded"},
+    "admission_type": {"label": "Admission type"},
+    "admission_source": {"label": "Admission source"},
+    "time_in_hospital": {"label": "Length of stay (days)"},
+    "num_lab_procedures": {"label": "Lab tests this stay"},
+    "num_procedures": {"label": "Procedures this stay"},
+    "num_medications": {"label": "Medications this stay"},
+    "number_diagnoses": {"label": "Number of diagnoses"},
+    "number_outpatient": {"label": "Outpatient visits in the prior year"},
+    "number_emergency": {"label": "Emergency visits in the prior year"},
+    "number_inpatient": {"label": "Inpatient stays in the prior year"},
+    "primary_diag_group": {"label": "Primary diagnosis group"},
+    "glucose_serum": {"label": "Serum glucose test"},
+    "a1c_result": {"label": "HbA1c result"},
+    "med_change": {"label": "Diabetes medication change"},
+    "diabetes_med": {"label": "On diabetes medication"},
+    "insulin": {"label": "Insulin dose direction"}
+  },
+  "values": {
+    "not_measured": "not measured",
+    "no_change": "no change",
+    "changed": "changed",
+    "emergency_room": "emergency room",
+    "steady": "steady",
+    "up": "increased",
+    "down": "decreased",
+    "no": "not used"
+  },
+  "templates": {
+    "up": "{label} ({value}) raises this patient's score",
+    "down": "{label} ({value}) lowers this patient's score"
+  }
+}
