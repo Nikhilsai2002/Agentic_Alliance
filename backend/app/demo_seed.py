@@ -134,9 +134,10 @@ class Seeder:
         return enc
 
     def tick_checklist(self, enc: Encounter, clin: User, leave_open: int = 0):
+        # Synthetic history: set items directly (the live API enforces item ownership)
         items = workflow.ensure_readiness_items(self.db, enc)
         for item in items[: len(items) - leave_open]:
-            workflow.set_readiness_item(self.db, enc, item.item_key, ItemStatus.DONE, None, clin)
+            item.status, item.done_by, item.done_at = ItemStatus.DONE, clin.id, clock.now()
 
     # ---------------------------------------------------------------- scenarios
     def run(self):

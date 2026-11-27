@@ -111,13 +111,47 @@ def set_readiness(encounter_id: int, body: ReadinessIn, db: Session = Depends(ge
     return present.encounter_summary(db, enc)
 
 
+class ConfirmDischargeIn(BaseModel):
+    reason: str | None = None
+
+
 @router.post("/api/encounters/{encounter_id}/discharge")
-def discharge(encounter_id: int, db: Session = Depends(get_db),
-              user: User = Depends(require_role(*CLIN))):
+def discharge(encounter_id: int, body: ConfirmDischargeIn | None = None,
+              db: Session = Depends(get_db),
+              user: User = Depends(require_role(Role.COORDINATOR))):
+    """Coordinator confirms the discharge after the doctor's approval and their checklist."""
     enc = get_encounter(db, encounter_id, user)
-    workflow.discharge(db, enc, user)
+    workflow.confirm_discharge(db, enc, user, body.reason if body else None)
     db.commit()
     return present.encounter_summary(db, enc)
+
+
+@router.get("/api/handovers")
+def handovers(db: Session = Depends(get_db),
+              user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN))):
+    """Patients the doctor approved for discharge, waiting for the coordinator's checklist."""
+    q = scoping.scope_encounters(select(Encounter).where(
+        Encounter.status == EncounterStatus.ADMITTED,
+        Encounter.readiness == Readiness.FIT_FOR_DISCHARGE), user)
+    rows = []
+    for enc in db.scalars(q):
+        if not workflow.handover_pending(db, enc):
+            continue
+        plan = workflow.current_plan(db, enc.id)
+        items = workflow.ensure_readiness_items(db, enc)
+        mine = [i for i in items if i.owner_role == "coordinator"]
+        rows.append({
+            **present.encounter_summary(db, enc),
+            "approved_by": present.user_name(db, plan.clinician_id),
+            "approved_at": present.iso(plan.approved_at),
+            "coordinator_items_open": sum(i.status.value not in ("DONE", "NA") for i in mine),
+            "coordinator_items_total": len(mine),
+            "assigned_to_me": enc.assigned_coordinator_id == user.id,
+        })
+    rows.sort(key=lambda r: (not r["assigned_to_me"],
+                             -(r["risk"]["probability"] if r["risk"] else 0)))
+    db.commit()
+    return {"items": rows, "total": len(rows)}
 
 
 @router.get("/api/readiness/{encounter_id}")

@@ -71,7 +71,7 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
           </select>
         </label>
         <span className="spacer" />
-        {lang !== "en" && !translation && (langs.data?.translation_allowed
+        {lang !== "en" && !translation && langs.data && (langs.data.translation_allowed
           ? <button className="btn" disabled={busy} onClick={translate}>{busy ? "Translating…" : "Translate with AI"}</button>
           : <span className="muted">Translation is not enabled for your role (Admin → AI Governance).</span>)}
         <button className="btn" disabled={!text} onClick={print}>Print</button>

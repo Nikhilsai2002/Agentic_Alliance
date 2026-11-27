@@ -191,6 +191,9 @@ class Patient(Base):
     phone_e164: Mapped[str | None] = mapped_column(String(20))
     preferred_language: Mapped[str] = mapped_column(String(8), default="en")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Aadhaar is never stored: a keyed one-way fingerprint for matching + last 4 to display
+    aadhaar_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+    aadhaar_last4: Mapped[str | None] = mapped_column(String(4))
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
     encounters: Mapped[list[Encounter]] = relationship(back_populates="patient")
 

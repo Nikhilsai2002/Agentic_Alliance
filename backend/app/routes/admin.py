@@ -25,7 +25,9 @@ from app.models import (
 )
 from app.routes.auth import user_out
 from app.security import STAFF, require_role
-from app.services import accounts, audit_chain, present, scoring, workflow
+from app.services import accounts, audit_chain, beds, identity, present, scoring, workflow
+from app.services.icd9 import CODE_RE as ICD9_RE
+from app.services.icd9 import duplicate_diagnosis
 
 router = APIRouter(tags=["admin"])
 ADMIN = require_role(Role.ADMIN)
@@ -281,7 +283,8 @@ REQUIRED = ["mrn", "full_name", "department", "age", "gender", "admission_type_i
             "admission_source_id", "time_in_hospital", "num_lab_procedures", "num_procedures",
             "num_medications", "number_outpatient", "number_emergency", "number_inpatient",
             "diag_1", "number_diagnoses"]
-OPTIONAL = ["preferred_language", "diag_2", "diag_3", "max_glu_serum", "A1Cresult", "change",
+OPTIONAL = ["aadhaar", "preferred_language", "diag_2", "diag_3", "max_glu_serum", "A1Cresult",
+            "change",
             "diabetesMed", "insulin", "is_synthetic", "doctor_username", "coordinator_username",
             "ward", "bed_number"]
 FRONT_DESK = require_role(Role.FRONT_DESK)
@@ -294,10 +297,10 @@ TEMPLATE_ROW = {
     "time_in_hospital": "5", "num_lab_procedures": "44", "num_procedures": "1",
     "num_medications": "16", "number_outpatient": "0", "number_emergency": "0",
     "number_inpatient": "1", "diag_1": "428", "number_diagnoses": "8",
-    "preferred_language": "en", "diag_2": "250.02", "diag_3": "401", "max_glu_serum": "",
+    "aadhaar": "", "preferred_language": "en", "diag_2": "250.02", "diag_3": "401", "max_glu_serum": "",
     "A1Cresult": ">7", "change": "Ch", "diabetesMed": "Yes", "insulin": "Steady",
     "is_synthetic": "true", "doctor_username": "drrao", "coordinator_username": "coordanita",
-    "ward": "Ward 3", "bed_number": "12",
+    "ward": "", "bed_number": "",  # empty = first vacant bed in the department
 }
 AGE_RE = re.compile(r"^\[\d{1,2}0-\d{2,3}\)$")
 
@@ -333,6 +336,27 @@ def _validate(row: dict, depts: dict, seen: set, db: Session) -> tuple[dict | No
         errs.append(f"unknown department '{clean['department']}'")
     elif not dept.is_active:
         errs.append(f"department '{dept.name}' is inactive")
+    for c in ("diag_1", "diag_2", "diag_3"):
+        v = clean.get(c) or ""
+        if v and not ICD9_RE.match(v):
+            errs.append(f"{c} '{v}' is not an ICD-9 code such as 428 or 250.02")
+    dup = duplicate_diagnosis(clean.get("diag_1"), clean.get("diag_2"), clean.get("diag_3"))
+    if dup:
+        errs.append(dup)
+    aadhaar = identity.clean_aadhaar(clean.get("aadhaar"))
+    clean["aadhaar"] = aadhaar
+    if aadhaar:
+        if not identity.valid_aadhaar(aadhaar):
+            errs.append("aadhaar must be 12 digits (never starting with 0 or 1)")
+        elif ("aadhaar", aadhaar) in seen:
+            errs.append("duplicate aadhaar in file")
+        else:
+            seen.add(("aadhaar", aadhaar))
+            owner = db.scalar(select(Patient).where(
+                Patient.aadhaar_hash == identity.fingerprint(aadhaar)))
+            if owner:
+                errs.append(f"aadhaar already registered to {owner.mrn} "
+                            "(use Admit patient for a returning patient)")
     mrn = clean["mrn"]
     if mrn in seen:
         errs.append("duplicate mrn in file")
@@ -380,18 +404,25 @@ async def import_csv(file: UploadFile = File(...), score: bool = Query(False),
         if errs:
             rejected.append({"row": i, "mrn": (row.get("mrn") or "").strip(), "reasons": errs})
             continue
+        try:  # ward/bed from live vacancies; a given bed must be free
+            ward, bed = beds.allocate(db, clean["_dept"], clean.get("bed_number"),
+                                      clean.get("ward"))
+        except HTTPException as exc:
+            rejected.append({"row": i, "mrn": clean["mrn"], "reasons": [exc.detail["message"]]})
+            continue
         synthetic = clean.get("is_synthetic", "true").lower() not in ("false", "0", "no")
         p = Patient(mrn=clean["mrn"], full_name=clean["full_name"], sex=clean["gender"],
                     age_band=clean["age"],
                     preferred_language=clean.get("preferred_language") or "en",
                     is_synthetic=synthetic)
+        identity.attach(p, clean.get("aadhaar"))
         db.add(p)
         db.flush()
         doc, coord = clean["_doctor_username"], clean["_coordinator_username"]
         enc = Encounter(patient_id=p.id, department_id=clean["_dept"].id, is_synthetic=synthetic,
                         attending_clinician_id=doc.id if doc else None,
                         assigned_coordinator_id=coord.id if coord else None,
-                        ward=clean.get("ward") or None, bed_number=clean.get("bed_number") or None,
+                        ward=ward, bed_number=bed,
                         **{c: (clean.get(c) or None) for c in
                            ["age", "gender", "diag_1", "diag_2", "diag_3", "max_glu_serum",
                             "A1Cresult", "change", "diabetesMed", "insulin"]},
@@ -432,6 +463,9 @@ ACTIVITY = {
     "patients.import": "Imported patients from CSV", "demo.seed": "Loaded demo data",
     "encounter.admit": "Admitted patient", "demo.clock_advance": "Moved Time Machine forward",
     "demo.clock_reset": "Reset Time Machine", "data.reset": "Cleared all data",
+    "discharge.handover": "Doctor approved discharge; handed over to coordinator",
+    "discharge.confirm": "Coordinator confirmed discharge",
+    "ai.code_lookup": "AI suggested ICD-9 codes",
 }
 
 

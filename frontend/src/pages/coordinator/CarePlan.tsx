@@ -7,6 +7,7 @@ import { date, dateTime, toLocalInput } from "../../format";
 import type { EncounterDetail, Intervention, StaffUser } from "../../types";
 import { EscalationCard } from "../Escalations";
 import { PacketSection } from "./Packet";
+import { DischargeChecklist } from "../../components/checklist";
 
 const SYMPTOMS = ["breathless", "chest pain", "swelling", "fever", "dizzy", "pain", "confused", "not eating"];
 const PATH = ["Pending", "Scheduled", "Completed"];
@@ -25,19 +26,21 @@ export function CarePlanPage() {
 
   return (
     <>
-      <PageHeader title={`${d.patient.full_name}: approved care plan`}
-                  subtitle={<>{d.patient.mrn} · {d.encounter_code} · {d.department.name} · Discharged {date(d.discharged_at)} {d.is_synthetic && <Synthetic />}</>}
+      <PageHeader title={`${d.patient.full_name}: ${d.handover_pending ? "discharge handover" : "approved care plan"}`}
+                  subtitle={<>{d.patient.mrn} · {d.encounter_code} · {d.department.name} · {d.status === "DISCHARGED" ? `Discharged ${date(d.discharged_at)}` : `Admitted · ${[d.ward, d.bed_number && `Bed ${d.bed_number}`].filter(Boolean).join(" · ")}`} {d.is_synthetic && <Synthetic />}</>}
                   actions={<div className="row">
                     <RiskBadge band={d.risk?.band} probability={d.risk?.probability} />
                     <Link className="btn small" to={`/patients/${d.id}`}>Full record</Link>
                     {canAct && d.status === "DISCHARGED" && <button className="btn primary small" onClick={() => setCallFor("general")}>Record follow-up call</button>}
                   </div>} />
-      {d.status !== "DISCHARGED" && <p className="notice warn">This patient has not been discharged, so there are no coordinator activities.</p>}
+      {d.handover_pending && <Handover d={d} canAct={user?.role === "coordinator"} reload={reload} />}
+      {d.status !== "DISCHARGED" && !d.handover_pending && <p className="notice warn">The doctor has not approved discharge yet, so there is nothing for the coordinator to do.</p>}
 
       {d.escalations.filter((e) => e.status !== "RESOLVED").map((e) => <EscalationCard key={e.id} e={e} canAct={false} onChange={reload} />)}
 
       <PacketSection d={d} reload={reload} />
 
+      {d.status === "DISCHARGED" && <>
       <Section title="Care activities" tour="co-tasks">
         <p className="muted">Status path: {PATH.join(" → ")}. Other outcomes: cancelled, escalated. "Overdue" means the due date passed without completion; it is never counted as completed.</p>
         {!activities.length ? <Empty title="No activities yet" /> : activities.map((i) => (
@@ -61,12 +64,82 @@ export function CarePlanPage() {
           </ul>
         ) : <p className="muted">No calls recorded yet.</p>}
       </Section>
+      </>}
 
       {callFor && (
         <FollowUpDialog encounter={d} activity={callFor === "general" ? null : callFor}
                         activities={activities.filter((a) => !["COMPLETED", "CANCELLED"].includes(a.status))}
                         onClose={() => setCallFor(null)} onDone={() => { setCallFor(null); reload(); }} />
       )}
+    </>
+  );
+}
+
+/** Doctor approved discharge: show their decision, the checklist, and confirm discharge. */
+function Handover({ d, canAct, reload }: { d: EncounterDetail; canAct: boolean; reload: () => void }) {
+  const toast = useToast();
+  const [confirming, setConfirming] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const plan = d.plan;
+  const mineOpen = d.readiness_items.filter((i) => i.owner_role === "coordinator" && i.status !== "DONE" && i.status !== "NA");
+  const doctorItems = d.readiness_items.filter((i) => i.owner_role === "clinician");
+  const actions = (plan?.interventions ?? []).filter((i) => !["CANCELLED", "REJECTED"].includes(i.status));
+  async function confirm() {
+    setBusy(true);
+    try {
+      await post(`/api/encounters/${d.id}/discharge`, { reason: reason.trim() || null });
+      toast("ok", `${d.patient.full_name} discharged. The follow-up activities are now on your worklist.`);
+      setConfirming(false);
+      reload();
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="notice" role="status" data-tour="co-handover">
+        <strong>Discharge approved by {plan?.clinician ?? "the doctor"}</strong>{plan?.approved_at && ` on ${dateTime(plan.approved_at)}`}.
+        {" "}Complete your checklist items, then confirm the discharge to start the follow-up plan.
+      </div>
+      <div className="grid-2">
+        <Section title="Doctor's clinical review (read-only)">
+          <dl className="kv">
+            <dt>Decision</dt><dd>Fit for discharge · plan {plan?.approved_with_changes ? "approved with the doctor's changes" : "approved as suggested"}</dd>
+            {d.readiness_reason && <><dt>Doctor's note</dt><dd>{d.readiness_reason}</dd></>}
+            {plan?.clinician_comments && <><dt>Comment</dt><dd>{plan.clinician_comments}</dd></>}
+          </dl>
+          <h3 style={{ margin: "8px 0 4px" }}>Doctor's checklist items</h3>
+          <ul className="checklist">{doctorItems.map((i) => (
+            <li key={i.item_key}><StatusChip status={i.status} label={i.status === "DONE" ? "Done" : i.status === "NA" ? "N/A" : "Open"} />
+              <span className="grow">{i.label}{i.done_by && <span className="cell-sub">by {i.done_by}{i.done_at ? ` · ${dateTime(i.done_at)}` : ""}</span>}</span></li>
+          ))}</ul>
+          <h3 style={{ margin: "8px 0 4px" }}>Approved follow-up plan ({actions.length})</h3>
+          <ul>{actions.map((a) => <li key={a.id}>{a.description} <span className="muted">· day {a.due_offset_days} after discharge</span></li>)}</ul>
+        </Section>
+        <Section title="Your discharge checklist" tour="co-checklist">
+          <DischargeChecklist d={d} reload={reload} only="coordinator" />
+          {canAct && (
+            <div className="row" style={{ marginTop: 12 }}>
+              <span className="muted">{mineOpen.length ? `${mineOpen.length} of your items open` : "All your items are done"}</span>
+              <span className="spacer" />
+              <button className="btn primary" onClick={() => setConfirming(true)}>Confirm discharge</button>
+            </div>
+          )}
+        </Section>
+      </div>
+      <Dialog title="Confirm discharge?" open={confirming} onClose={() => setConfirming(false)}
+              footer={<><button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
+                <button className="btn primary" disabled={busy || (mineOpen.length > 0 && !reason.trim())} onClick={confirm}>{busy ? "Discharging…" : "Discharge patient"}</button></>}>
+        <p>{d.patient.full_name} leaves hospital now. The doctor is notified and the {actions.length} follow-up activities are scheduled from today.</p>
+        {mineOpen.length > 0 && (
+          <Field label={`Reason (${mineOpen.length} of your checklist items are still open)`}>
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Son will arrange transport; teach-back done by phone" />
+          </Field>
+        )}
+      </Dialog>
     </>
   );
 }

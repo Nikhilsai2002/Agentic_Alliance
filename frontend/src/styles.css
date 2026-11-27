@@ -196,6 +196,19 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .toast { padding: var(--s3) var(--s4); border-radius: var(--radius); background: var(--ink); color: #fff; max-width: 380px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); }
 .toast.error { background: var(--red); }
 
+/* ---------------- ICD-9 finder (non-modal, stays until closed) + notifications */
+.icd9-panel { position: fixed; right: var(--s4); top: 72px; width: min(440px, 94vw); max-height: calc(100vh - 96px); overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--primary); border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(51, 65, 85, 0.22); padding: var(--s3) var(--s4); z-index: 40; }
+.icd9-panel header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--s2); }
+.icd9-panel > input { width: 100%; margin-bottom: var(--s2); }
+.icd9-panel .checklist li { font-size: 0.9rem; gap: var(--s2); }
+.notif-wrap { position: relative; }
+.notif-menu { position: absolute; right: 0; top: calc(100% + 6px); width: min(400px, 92vw); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: 0 8px 28px rgba(51, 65, 85, 0.22); z-index: 45; padding: var(--s2) var(--s3); }
+.notif-menu li { cursor: pointer; }
+.notif-menu li.unread strong { color: var(--primary-strong); }
+
 /* ---------------- risk block & drivers */
 .risk-block { display: flex; gap: var(--s5); align-items: center; flex-wrap: wrap; }
 .risk-number { font-family: var(--font-num); font-size: 3rem; line-height: 1; font-variant-numeric: tabular-nums; }

@@ -37,7 +37,7 @@ export interface EncounterSummary {
   high_priority: boolean;
   readmission_of_id: number | null;
   evaluated_at: string | null;
-  doctor_status: "AWAITING_EVALUATION" | "READY_FOR_REVIEW" | "HELD" | "APPROVED" | "PLAN_DECIDED";
+  doctor_status: "AWAITING_EVALUATION" | "READY_FOR_REVIEW" | "HELD" | "AWAITING_COORDINATOR" | "APPROVED" | "PLAN_DECIDED";
 }
 
 export interface Report {
@@ -144,6 +144,8 @@ export interface FollowUp {
   recorded_by: string | null;
 }
 
+export interface ReadinessItem { item_key: string; label: string; status: string; owner_role: string; note: string | null; done_at: string | null; done_by: string | null }
+
 export interface EncounterDetail extends EncounterSummary {
   demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean };
   medical_history: {
@@ -169,7 +171,8 @@ export interface EncounterDetail extends EncounterSummary {
   plan: Plan | null;
   plan_history: { id: number; version: number; status: string; created_at: string }[];
   reviews: { id: number; status: string; reason_code: string | null; comment: string | null; reviewer: string | null; decided_at: string }[];
-  readiness_items: { item_key: string; label: string; status: string; owner_role: string; note: string | null; done_at: string | null }[];
+  readiness_items: ReadinessItem[];
+  handover_pending: boolean;
   follow_ups: FollowUp[];
   escalations: Escalation[];
   outcome: { status: string; verified_by: string | null; verified_at: string | null; is_simulated: boolean } | null;
@@ -212,7 +215,7 @@ export interface Department {
 /** Front Desk view of a patient record (no risk or clinical plan). */
 export interface FrontDeskRecord extends EncounterSummary {
   view: "front_desk";
-  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean };
+  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean; aadhaar: string | null };
   encounters: { id: number; encounter_code: string | null; department: string; status: string; admitted_at: string; discharged_at: string | null; is_readmission: boolean; current: boolean }[];
   reports: Report[];
 }

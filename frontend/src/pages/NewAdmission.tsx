@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, errorText, post, useApi } from "../api";
 import { Empty, Field, Loading, PageHeader, Section, useToast } from "../components/ui";
+import { ICD9, Icd9Input, onIcd9Use, type Slot } from "../components/icd9";
 import { date } from "../format";
 import type { Department, EncounterSummary, StaffOption } from "../types";
 
@@ -17,18 +18,23 @@ const COMMON_DX: [string, string][] = [
   ["584", "Acute kidney failure"], ["682", "Cellulitis"],
 ];
 const LANGS: [string, string][] = [["en", "English"], ["hi", "Hindi"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"], ["bn", "Bengali"], ["kn", "Kannada"], ["ml", "Malayalam"], ["gu", "Gujarati"], ["es", "Spanish"]];
+const AADHAAR = /^[2-9]\d{11}$/;
 
-interface Check {
-  exists: boolean;
-  patient?: { id: number; mrn: string; full_name: string; sex: string | null; age_band: string | null; phone_e164: string | null; preferred_language: string };
+interface Identity {
+  match: "existing" | "new" | "conflict" | "invalid";
+  message?: string;
+  next_mrn?: string;
+  aadhaar_last4?: string;
+  patient?: { id: number; mrn: string; full_name: string; sex: string | null; age_band: string | null; phone_e164: string | null; preferred_language: string; aadhaar_last4: string | null };
   currently_admitted?: string | null;
   open_encounter_code?: string | null;
   last_discharge?: { encounter_code: string; discharged_at: string; days_ago: number; department_id: number; department: string; attending_id: number | null; attending: string | null; coordinator_id: number | null; number_inpatient: number | null } | null;
   within_30_days?: boolean;
 }
+interface Beds { automatic: boolean; bed_count: number | null; free_count: number; next: { ward: string; bed: string } | null; free: { ward: string; bed: string }[] }
 
 interface Form {
-  mrn: string; full_name: string; gender: string; age: string; phone_e164: string; preferred_language: string;
+  full_name: string; aadhaar: string; gender: string; age: string; phone_e164: string; preferred_language: string;
   department_id: string; ward: string; bed_number: string; attending_clinician_id: string; assigned_coordinator_id: string;
   admission_type_id: string; admission_source_id: string; time_in_hospital: string;
   num_lab_procedures: string; num_procedures: string; num_medications: string; number_diagnoses: string;
@@ -37,7 +43,7 @@ interface Form {
   change: string; diabetesMed: string; insulin: string; is_synthetic: boolean;
 }
 const EMPTY: Form = {
-  mrn: "", full_name: "", gender: "", age: "", phone_e164: "", preferred_language: "en",
+  full_name: "", aadhaar: "", gender: "", age: "", phone_e164: "", preferred_language: "en",
   department_id: "", ward: "", bed_number: "", attending_clinician_id: "", assigned_coordinator_id: "",
   admission_type_id: "1", admission_source_id: "7", time_in_hospital: "4",
   num_lab_procedures: "40", num_procedures: "1", num_medications: "15", number_diagnoses: "7",
@@ -55,78 +61,90 @@ const NUMBERS: [keyof Form, string, number, number][] = [
   ["number_emergency", "Emergency visits, past year", 0, 50],
   ["number_outpatient", "Outpatient visits, past year", 0, 50],
 ];
-const ICD9 = /^(V\d{2}(\.\d{1,2})?|E\d{3}(\.\d)?|\d{3}(\.\d{1,2})?)$/i;
+const digits = (s: string) => s.replace(/[\s-]/g, "");
+const fmtAadhaar = (s: string) => digits(s).slice(0, 12).replace(/(\d{4})(?=\d)/g, "$1 ");
 
-/** Front Desk: register or find a patient, open an admission and route it to a doctor. */
+/** Front Desk: name + Aadhaar identify the patient automatically; bed comes from vacancies. */
 export function NewAdmissionPage() {
   const nav = useNavigate();
   const toast = useToast();
   const depts = useApi<Department[]>("/api/departments");
   const [f, setF] = useState<Form>(EMPTY);
-  const [suggested, setSuggested] = useState("");
-  const [check, setCheck] = useState<Check | null>(null);
-  const [search, setSearch] = useState("");
-  const [results, setResults] = useState<Check[]>([]);
+  const [who, setWho] = useState<Identity | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [beds, setBeds] = useState<Beds | null>(null);
   const [doctors, setDoctors] = useState<StaffOption[]>([]);
   const [coords, setCoords] = useState<StaffOption[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof Form, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
   const active = (depts.data ?? []).filter((d) => d.is_active);
-  const existing = !!check?.exists;
+  const existing = who?.match === "existing";
+  const aadhaarOk = AADHAAR.test(digits(f.aadhaar));
 
+  // Automatic returning-patient check: full name + Aadhaar together (no manual search)
   useEffect(() => {
-    api<{ mrn: string }>("/api/admissions/next-mrn").then((r) => setSuggested(r.mrn)).catch(() => {});
-  }, []);
+    setWho(null);
+    if (f.full_name.trim().length < 2 || !aadhaarOk) return;
+    const t = setTimeout(async () => {
+      setChecking(true);
+      try {
+        const r = await post<Identity>("/api/admissions/identify", { full_name: f.full_name, aadhaar: digits(f.aadhaar) });
+        setWho(r);
+        if (r.match === "existing" && r.patient) {
+          const p = r.patient;
+          const ld = r.last_discharge;
+          setF((x) => ({
+            ...x, gender: p.sex ?? x.gender, age: p.age_band ?? x.age, phone_e164: p.phone_e164 ?? x.phone_e164,
+            preferred_language: p.preferred_language,
+            ...(ld ? { department_id: String(ld.department_id), attending_clinician_id: ld.attending_id ? String(ld.attending_id) : "",
+                       assigned_coordinator_id: ld.coordinator_id ? String(ld.coordinator_id) : "",
+                       number_inpatient: String((ld.number_inpatient ?? 0) + 1) } : {}),
+          }));
+        }
+      } catch (e) {
+        setErr(errorText(e));
+      } finally {
+        setChecking(false);
+      }
+    }, 450);
+    return () => clearTimeout(t);
+  }, [f.full_name, f.aadhaar]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Staff and vacant beds for the chosen department
   useEffect(() => {
+    setBeds(null);
     if (!f.department_id) return;
     const q = `department_id=${f.department_id}`;
     api<StaffOption[]>(`/api/staff?role=clinician&${q}`).then(setDoctors).catch(() => setDoctors([]));
     api<StaffOption[]>(`/api/staff?role=coordinator&${q}`).then(setCoords).catch(() => setCoords([]));
+    api<Beds>(`/api/departments/${f.department_id}/beds`).then((b) => {
+      setBeds(b);
+      if (b.automatic) setF((x) => ({ ...x, ward: b.next?.ward ?? "", bed_number: b.next?.bed ?? "" }));
+    }).catch(() => setBeds(null));
   }, [f.department_id]);
 
-  async function lookup(mrn: string) {
-    if (!mrn.trim()) {
-      setCheck(null);
-      return;
-    }
-    try {
-      const c = await api<Check>(`/api/admissions/check?mrn=${encodeURIComponent(mrn.trim())}`);
-      setCheck(c);
-      if (c.exists && c.patient) {
-        const p = c.patient;
-        const ld = c.last_discharge;
-        setF((x) => ({
-          ...x, mrn: p.mrn, full_name: p.full_name, gender: p.sex ?? "", age: p.age_band ?? "",
-          phone_e164: p.phone_e164 ?? "", preferred_language: p.preferred_language,
-          ...(ld ? { department_id: String(ld.department_id), attending_clinician_id: ld.attending_id ? String(ld.attending_id) : "",
-                     assigned_coordinator_id: ld.coordinator_id ? String(ld.coordinator_id) : "",
-                     number_inpatient: String((ld.number_inpatient ?? 0) + 1) } : {}),
-        }));
-      }
-    } catch (e) {
-      setErr(errorText(e));
-    }
-  }
+  // Codes chosen in the ICD-9 finder panel fill the matching field
+  useEffect(() => onIcd9Use((code: string, slot: Slot) => setF((x) => ({ ...x, [slot]: code }))), []);
 
-  async function runSearch() {
-    if (!search.trim()) return;
-    try {
-      setResults(await api<Check[]>(`/api/patients/search?q=${encodeURIComponent(search.trim())}`));
-    } catch (e) {
-      setErr(errorText(e));
-    }
-  }
+  const d1 = f.diag_1.trim(), d2 = f.diag_2.trim(), d3 = f.diag_3.trim();
+  const dup2 = d2 && d2 === d1 ? "primary" : null;
+  const dup3 = d3 && d3 === d1 ? "primary" : d3 && d3 === d2 ? "secondary" : null;
+  const automatic = !!beds?.automatic;
 
   const problems: string[] = [];
   if (f.full_name.trim().length < 2) problems.push("patient name");
+  if (!aadhaarOk) problems.push("12-digit Aadhaar number");
+  if (who?.match === "conflict") problems.push("a name and Aadhaar number that match");
   if (!f.gender) problems.push("sex");
   if (!f.age) problems.push("age band");
   if (!f.department_id) problems.push("department");
+  if (automatic && !beds?.free_count) problems.push("a department with a free bed");
   if (!f.attending_clinician_id) problems.push("attending doctor");
-  if (!ICD9.test(f.diag_1.trim())) problems.push("primary diagnosis (ICD-9 code)");
-  for (const k of ["diag_2", "diag_3"] as const) if (f[k].trim() && !ICD9.test(f[k].trim())) problems.push(`valid code in ${k === "diag_2" ? "secondary" : "third"} diagnosis`);
-  if (check?.currently_admitted) problems.push("discharge of the current stay first");
+  if (!ICD9.test(d1)) problems.push("primary diagnosis (ICD-9 code)");
+  if ((d2 && !ICD9.test(d2)) || (d3 && !ICD9.test(d3))) problems.push("valid secondary/third codes");
+  if (dup2 || dup3) problems.push("different codes for each diagnosis");
+  if (who?.currently_admitted) problems.push("discharge of the current stay first");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -136,7 +154,7 @@ export function NewAdmissionPage() {
     const num = (k: keyof Form) => Number(f[k]);
     try {
       const r = await post<EncounterSummary & { readmission: boolean }>("/api/encounters", {
-        mrn: f.mrn.trim() || null, full_name: f.full_name, gender: f.gender, age: f.age,
+        mrn: null, full_name: f.full_name, aadhaar: digits(f.aadhaar), gender: f.gender, age: f.age,
         phone_e164: f.phone_e164.trim() || null, preferred_language: f.preferred_language,
         department_id: num("department_id"), ward: f.ward.trim() || null, bed_number: f.bed_number.trim() || null,
         attending_clinician_id: num("attending_clinician_id"),
@@ -145,13 +163,11 @@ export function NewAdmissionPage() {
         time_in_hospital: num("time_in_hospital"), num_lab_procedures: num("num_lab_procedures"), num_procedures: num("num_procedures"),
         num_medications: num("num_medications"), number_diagnoses: num("number_diagnoses"),
         number_outpatient: num("number_outpatient"), number_emergency: num("number_emergency"), number_inpatient: num("number_inpatient"),
-        diag_1: f.diag_1.trim(), diag_2: f.diag_2.trim() || null, diag_3: f.diag_3.trim() || null,
+        diag_1: d1, diag_2: d2 || null, diag_3: d3 || null,
         A1Cresult: f.A1Cresult, max_glu_serum: f.max_glu_serum, change: f.change, diabetesMed: f.diabetesMed, insulin: f.insulin,
         is_synthetic: f.is_synthetic,
       });
-      toast("ok", r.readmission
-        ? `30-day readmission ${r.encounter_code} admitted and flagged high priority for ${r.attending}`
-        : `${r.encounter_code} admitted and assigned to ${r.attending}. Next: upload reports.`);
+      toast("ok", `${r.readmission ? "30-day readmission " : ""}${r.encounter_code} admitted to ${[r.ward, r.bed_number && `bed ${r.bed_number}`].filter(Boolean).join(", ") || r.department.name} and assigned to ${r.attending}.${r.readmission ? " Flagged high priority." : " Next: upload reports."}`);
       nav(`/patients/${r.id}`);
     } catch (x) {
       setErr(errorText(x));
@@ -172,40 +188,34 @@ export function NewAdmissionPage() {
 
   return (
     <>
-      <PageHeader title="Admit patient" subtitle="Find a returning patient or register a new one, open the stay and route it to a doctor. The doctor runs the readmission-risk evaluation later." />
+      <PageHeader title="Admit patient" subtitle="Enter the patient's full name and Aadhaar number: the system finds a returning patient automatically or registers a new one. Ward and bed are assigned from live vacancies." />
       <form onSubmit={submit} noValidate>
-        <Section title="1. Find or register the patient" tour="fd-find">
-          <div className="row" style={{ alignItems: "end" }}>
-            <Field label="Search existing patients"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or MRN"
-                                                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } }} /></Field>
-            <button type="button" className="btn" onClick={runSearch}>Search</button>
-            <span className="muted">or leave the MRN empty to register a new patient ({suggested || "next number"}).</span>
-          </div>
-          {results.length > 0 && (
-            <ul className="checklist">
-              {results.map((r) => r.patient && (
-                <li key={r.patient.id}>
-                  <span className="grow"><strong>{r.patient.full_name}</strong> · {r.patient.mrn}
-                    <span className="cell-sub">{r.currently_admitted ? `Admitted now (${r.open_encounter_code})` : r.last_discharge ? `Last discharged ${date(r.last_discharge.discharged_at)} (${r.last_discharge.days_ago} days ago)` : "No previous stays"}</span></span>
-                  {r.within_30_days && <span className="badge band-high">Within 30 days</span>}
-                  <button type="button" className="btn small" onClick={() => { setResults([]); setSearch(""); lookup(r.patient!.mrn); }}>Use</button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {check?.currently_admitted && <p className="notice alert">This patient is already admitted ({check.open_encounter_code}). Discharge that stay before opening a new one.</p>}
-          {check?.within_30_days && check.last_discharge && (
-            <div className="notice alert" role="alert" data-tour="fd-readmit-alert">
-              <strong>30-day readmission.</strong> Discharged {check.last_discharge.days_ago} days ago from {check.last_discharge.encounter_code} ({check.last_discharge.department}).
-              Admitting now will close that stay as <strong>readmitted within 30 days</strong>, count one more prior inpatient stay, and flag this patient <strong>high priority</strong> for the doctor.
-            </div>
-          )}
-          {existing && !check?.within_30_days && !check?.currently_admitted && <p className="notice">Returning patient: details filled in from their record.</p>}
-          <div className="grid-2" style={{ marginTop: 12 }}>
-            <Field label="MRN (patient ID)" hint={existing ? "Existing patient" : `Leave empty to use ${suggested || "the next number"}`}>
-              <input value={f.mrn} onChange={(e) => set("mrn", e.target.value.toUpperCase())} onBlur={(e) => lookup(e.target.value)} placeholder={suggested} />
+        <Section title="1. Patient identity" tour="fd-find">
+          <div className="grid-2">
+            <Field label="Full name (as on Aadhaar)"><input value={f.full_name} onChange={(e) => set("full_name", e.target.value)} autoComplete="off" placeholder="e.g. Lakshmi Iyer" /></Field>
+            <Field label="Aadhaar number" hint="12 digits. Used only to match records: the full number is never stored."
+                   error={f.aadhaar && digits(f.aadhaar).length >= 12 && !aadhaarOk ? "Aadhaar has 12 digits and never starts with 0 or 1" : null}>
+              <input value={fmtAadhaar(f.aadhaar)} onChange={(e) => set("aadhaar", digits(e.target.value).replace(/\D/g, "").slice(0, 12))}
+                     inputMode="numeric" autoComplete="off" placeholder="XXXX XXXX XXXX" />
             </Field>
-            <Field label="Full name"><input value={f.full_name} disabled={existing} onChange={(e) => set("full_name", e.target.value)} autoComplete="off" /></Field>
+          </div>
+          <div aria-live="polite">
+            {checking && <p className="muted">Checking existing records…</p>}
+            {who?.match === "new" && <p className="notice">New patient: will be registered as <strong>{who.next_mrn}</strong> (Aadhaar XXXX XXXX {who.aadhaar_last4}).</p>}
+            {who?.match === "conflict" && <p className="notice alert" role="alert"><strong>Name and Aadhaar do not match.</strong> {who.message}</p>}
+            {existing && who.patient && !who.within_30_days && !who.currently_admitted && (
+              <p className="notice">Returning patient <strong>{who.patient.mrn}</strong> (Aadhaar XXXX XXXX {who.patient.aadhaar_last4}): details filled from their record.
+                {who.last_discharge ? ` Last discharged ${date(who.last_discharge.discharged_at)} (${who.last_discharge.days_ago} days ago).` : ""}</p>
+            )}
+            {who?.currently_admitted && <p className="notice alert">{who.patient?.full_name} ({who.patient?.mrn}) is already admitted ({who.open_encounter_code}). Discharge that stay before opening a new one.</p>}
+            {who?.within_30_days && who.last_discharge && (
+              <div className="notice alert" role="alert" data-tour="fd-readmit-alert">
+                <strong>30-day readmission: {who.patient?.mrn}.</strong> Discharged {who.last_discharge.days_ago} days ago from {who.last_discharge.encounter_code} ({who.last_discharge.department}).
+                Admitting now will close that stay as <strong>readmitted within 30 days</strong>, count one more prior inpatient stay, and flag this patient <strong>high priority</strong> for the doctor.
+              </div>
+            )}
+          </div>
+          <div className="grid-2" style={{ marginTop: 12 }}>
             <Field label="Sex">
               <select value={f.gender} disabled={existing} onChange={(e) => set("gender", e.target.value)}>
                 <option value="">Choose…</option><option>Female</option><option>Male</option>
@@ -229,20 +239,33 @@ export function NewAdmissionPage() {
         <div className="grid-2">
           <Section title="2. Stay and routing" tour="fd-routing">
             <Field label="Department">
-              <select value={f.department_id} onChange={(e) => setF((x) => ({ ...x, department_id: e.target.value, attending_clinician_id: "", assigned_coordinator_id: "" }))}>
+              <select value={f.department_id} onChange={(e) => setF((x) => ({ ...x, department_id: e.target.value, attending_clinician_id: "", assigned_coordinator_id: "", ward: "", bed_number: "" }))}>
                 <option value="">Choose…</option>{active.map((d) => <option key={d.id} value={d.id}>{d.name}{d.bed_count != null ? ` (${Math.max(0, d.bed_count - d.occupied_beds)} beds free)` : ""}</option>)}
               </select>
             </Field>
-            <div className="grid-2" style={{ gap: 12 }}>
-              <Field label="Ward"><input value={f.ward} onChange={(e) => set("ward", e.target.value)} placeholder="e.g. Ward 3" /></Field>
-              <Field label="Bed number"><input value={f.bed_number} onChange={(e) => set("bed_number", e.target.value)} placeholder="e.g. 12" /></Field>
-            </div>
+            {automatic ? (
+              beds!.free_count ? (
+                <Field label="Bed (auto-assigned from vacancies)" hint={`${f.ward} · ${beds!.free_count} of ${beds!.bed_count} beds free. Change only if needed.`}>
+                  <select value={f.bed_number} onChange={(e) => {
+                    const b = beds!.free.find((x) => x.bed === e.target.value);
+                    setF((x) => ({ ...x, bed_number: e.target.value, ward: b?.ward ?? x.ward }));
+                  }}>
+                    {beds!.free.map((b) => <option key={b.bed} value={b.bed}>{b.ward} · Bed {b.bed}{b.bed === beds!.next?.bed ? " (next free)" : ""}</option>)}
+                  </select>
+                </Field>
+              ) : <p className="notice alert">No free beds in this department ({beds!.bed_count} of {beds!.bed_count} occupied). Choose another department or discharge a patient first.</p>
+            ) : (
+              <div className="grid-2" style={{ gap: 12 }}>
+                <Field label="Ward" hint={f.department_id ? "Admin can set a bed count to assign beds automatically" : undefined}><input value={f.ward} onChange={(e) => set("ward", e.target.value)} placeholder="e.g. Ward 3" /></Field>
+                <Field label="Bed number"><input value={f.bed_number} onChange={(e) => set("bed_number", e.target.value)} placeholder="e.g. 12" /></Field>
+              </div>
+            )}
             <Field label="Attending doctor (required)" hint={f.department_id && !doctors.length ? "No doctors in this department yet: ask Admin to create one." : "The patient appears in this doctor's queue."}>
               <select value={f.attending_clinician_id} disabled={!f.department_id} onChange={(e) => set("attending_clinician_id", e.target.value)}>
                 <option value="">Choose…</option>{doctors.map((d) => <option key={d.id} value={d.id}>{d.full_name} · {d.department}</option>)}
               </select>
             </Field>
-            <Field label="Care coordinator (default for follow-up)">
+            <Field label="Care coordinator (handles discharge checklist and follow-up)">
               <select value={f.assigned_coordinator_id} disabled={!f.department_id} onChange={(e) => set("assigned_coordinator_id", e.target.value)}>
                 <option value="">Assign later</option>{coords.map((d) => <option key={d.id} value={d.id}>{d.full_name} · {d.department}</option>)}
               </select>
@@ -262,17 +285,15 @@ export function NewAdmissionPage() {
           </Section>
 
           <Section title="3. Clinical data for the model">
-            <Field label="Primary diagnosis (ICD-9 code)" error={f.diag_1 && !ICD9.test(f.diag_1.trim()) ? "Use an ICD-9 code such as 428 or 250.02" : null}>
-              <input value={f.diag_1} onChange={(e) => set("diag_1", e.target.value)} placeholder="e.g. 428" />
-            </Field>
+            <Icd9Input label="Primary diagnosis (ICD-9 code)" required value={f.diag_1} onChange={(v) => set("diag_1", v)} />
             <div className="chip-row" style={{ marginBottom: 12 }}>
               {COMMON_DX.map(([code, label]) => (
                 <button type="button" key={code} className="chip" aria-pressed={f.diag_1 === code} onClick={() => set("diag_1", code)}>{code} {label}</button>
               ))}
             </div>
             <div className="grid-2" style={{ gap: 12 }}>
-              <Field label="Secondary diagnosis (optional)"><input value={f.diag_2} onChange={(e) => set("diag_2", e.target.value)} placeholder="e.g. 250.02" /></Field>
-              <Field label="Third diagnosis (optional)"><input value={f.diag_3} onChange={(e) => set("diag_3", e.target.value)} placeholder="e.g. 401" /></Field>
+              <Icd9Input label="Secondary diagnosis" value={f.diag_2} onChange={(v) => set("diag_2", v)} duplicateOf={dup2} />
+              <Icd9Input label="Third diagnosis" value={f.diag_3} onChange={(v) => set("diag_3", v)} duplicateOf={dup3} />
               {NUMBERS.map(([k, label, min, max]) => (
                 <Field key={k} label={label}><input type="number" min={min} max={max} value={f[k] as string} onChange={(e) => set(k, e.target.value)} /></Field>
               ))}
@@ -298,15 +319,15 @@ export function NewAdmissionPage() {
                 </select>
               </Field>
             </div>
-            <p className="muted">Lab PDFs and clinical notes are uploaded on the patient's page after admission.</p>
+            <p className="muted">Not sure of a code? Select <strong>Find</strong> or <strong>ICD-9 codes</strong> in the top bar to search by disease name. Lab PDFs and clinical notes are uploaded on the patient's page after admission.</p>
           </Section>
         </div>
         <div className="card row" style={{ position: "sticky", bottom: 0, marginTop: 8 }}>
-          {problems.length ? <span className="muted">Still needed: {problems.join(", ")}</span> : <span className="success-text">{check?.within_30_days ? "Ready to admit as a 30-day readmission" : "Ready to admit"}</span>}
+          {problems.length ? <span className="muted">Still needed: {problems.join(", ")}</span> : <span className="success-text">{who?.within_30_days ? "Ready to admit as a 30-day readmission" : existing ? `Ready to admit returning patient ${who.patient?.mrn}` : "Ready to admit new patient"}</span>}
           <span className="spacer" />
           {err && <span className="error-text" role="alert">{err}</span>}
           <Link className="btn" to="/front-desk">Cancel</Link>
-          <button className="btn primary" type="submit" disabled={busy || problems.length > 0}>{busy ? "Admitting…" : check?.within_30_days ? "Admit as readmission" : "Admit patient"}</button>
+          <button className="btn primary" type="submit" disabled={busy || problems.length > 0}>{busy ? "Admitting…" : who?.within_30_days ? "Admit as readmission" : "Admit patient"}</button>
         </div>
       </form>
     </>

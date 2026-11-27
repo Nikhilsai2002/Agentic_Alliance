@@ -1,8 +1,10 @@
-mrn,full_name,department,age,gender,admission_type_id,admission_source_id,time_in_hospital,num_lab_procedures,num_procedures,num_medications,number_outpatient,number_emergency,number_inpatient,diag_1,number_diagnoses,preferred_language,diag_2,diag_3,max_glu_serum,A1Cresult,change,diabetesMed,insulin,is_synthetic,doctor_username,coordinator_username,ward,bed_number
-P3001,Valid Row One,Cardiology,[60-70),Female,1,7,4,45,1,15,0,1,1,428,8,en,250,,,>7,Ch,Yes,Steady,true,drrao,coordanita,Ward 3,20
-P3002,Unknown Department,Dermatology,[50-60),Male,1,7,3,30,0,9,0,0,0,692,5,en,,,,,No,No,No,true,drrao,,Ward 9,1
-P3003,Bad Age Band,Cardiology,seventy,Female,1,7,5,50,1,17,0,1,2,428,8,hi,,,,,No,Yes,No,true,drrao,,Ward 3,21
-P3004,Text In Number,Pulmonology,[70-80),Male,1,7,many,40,0,12,0,0,0,486,7,en,,,,,No,Yes,No,true,drrao,,Ward 2,9
-P3005,Unknown Doctor,Neurology,[60-70),Female,1,7,4,42,0,13,0,0,1,434,7,en,,,,,No,Yes,No,true,dr.nobody,,Ward 6,6
-P3001,Duplicate MRN In File,Cardiology,[60-70),Female,1,7,4,45,1,15,0,1,1,428,8,en,,,,,No,Yes,No,true,drrao,,Ward 3,22
-P3007,Valid Row Two,General Medicine,[40-50),Male,3,1,2,25,0,8,1,0,0,715,4,en,,,,,No,No,No,true,drrao,coordanita,Ward 1,15
+mrn,full_name,aadhaar,department,age,gender,admission_type_id,admission_source_id,time_in_hospital,num_lab_procedures,num_procedures,num_medications,number_outpatient,number_emergency,number_inpatient,diag_1,number_diagnoses,preferred_language,diag_2,diag_3,max_glu_serum,A1Cresult,change,diabetesMed,insulin,is_synthetic,doctor_username,coordinator_username,ward,bed_number
+P3001,Valid Row One,563420980001,Cardiology,[60-70),Female,1,7,4,45,1,15,0,1,1,428,8,en,250,,,>7,Ch,Yes,Steady,true,drrao,coordanita,,
+P3002,Unknown Department,563420980002,Dermatology,[50-60),Male,1,7,3,30,0,9,0,0,0,692,5,en,,,,,No,No,No,true,drrao,,,
+P3003,Bad Age Band,563420980003,Cardiology,seventy,Female,1,7,5,50,1,17,0,1,2,428,8,hi,,,,,No,Yes,No,true,drrao,,,
+P3004,Text In Number,563420980004,Pulmonology,[70-80),Male,1,7,many,40,0,12,0,0,0,486,7,en,,,,,No,Yes,No,true,drrao,,,
+P3005,Unknown Doctor,563420980005,Neurology,[60-70),Female,1,7,4,42,0,13,0,0,1,434,7,en,,,,,No,Yes,No,true,dr.nobody,,,
+P3001,Duplicate MRN In File,563420980006,Cardiology,[60-70),Female,1,7,4,45,1,15,0,1,1,428,8,en,,,,,No,Yes,No,true,drrao,,,
+P3007,Valid Row Two,563420980007,General Medicine,[40-50),Male,3,1,2,25,0,8,1,0,0,715,4,en,,,,,No,No,No,true,drrao,coordanita,,
+P3008,Bad Aadhaar,123456789012,General Medicine,[50-60),Male,1,7,3,30,0,10,0,0,0,486,5,en,,,,,No,No,No,true,drrao,,,
+P3009,Repeated Diagnosis,563420980009,Cardiology,[70-80),Female,1,7,5,50,1,16,0,1,1,428,8,en,428,401,,,No,Yes,No,true,drrao,,,

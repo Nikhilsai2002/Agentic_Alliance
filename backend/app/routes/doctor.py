@@ -23,7 +23,8 @@ from app.services import ai_governance, audit_chain, evaluation, present, scopin
 router = APIRouter(tags=["doctor"])
 DOCTOR = (Role.CLINICIAN, Role.ADMIN)  # may view the queue
 DECIDES = (Role.CLINICIAN,)  # only doctors evaluate, approve, hold or edit the guide
-QUEUE_STATES = {"AWAITING_EVALUATION", "READY_FOR_REVIEW", "HELD", "APPROVED", "PLAN_DECIDED"}
+QUEUE_STATES = {"AWAITING_EVALUATION", "READY_FOR_REVIEW", "HELD", "AWAITING_COORDINATOR",
+                "APPROVED", "PLAN_DECIDED"}
 
 
 @router.get("/api/doctor/queue")

@@ -3,13 +3,15 @@ import { errorText, post, useApi } from "../../api";
 import { Dialog, Field, RiskBadge, Section, StatusChip, useToast } from "../../components/ui";
 import { dateTime, pct } from "../../format";
 import type { EncounterDetail, Intervention } from "../../types";
+import { DischargeChecklist } from "../../components/checklist";
 
 interface Row { id?: number; keep: boolean; description: string; due_offset_days: number; rationale?: string | null; custom?: boolean }
 interface Features { features: Record<string, boolean>; model: string | null }
 
 const STATUS_TEXT: Record<string, string> = {
   AWAITING_EVALUATION: "Not evaluated yet", READY_FOR_REVIEW: "Evaluated: ready for your decision",
-  HELD: "Discharge on hold", APPROVED: "Discharge approved", PLAN_DECIDED: "Plan decided",
+  HELD: "Discharge on hold", AWAITING_COORDINATOR: "Discharge approved: with the care coordinator for their checklist and discharge",
+  APPROVED: "Discharged", PLAN_DECIDED: "Plan decided",
 };
 
 /** Doctor: Evaluate for discharge (ML + governed AI) → review drivers, plan and guide → Approve or Hold. */
@@ -36,7 +38,8 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
     setGuide(plan.guide_text ?? "");
   }, [plan?.id, plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const openItems = d.readiness_items.filter((i) => i.status !== "DONE" && i.status !== "NA");
+  // The doctor answers only for the doctor's items; the coordinator's come after handover
+  const openItems = d.readiness_items.filter((i) => i.owner_role === "clinician" && i.status !== "DONE" && i.status !== "NA");
   const kept = rows.filter((r) => r.keep && r.description.trim());
   const aiOn = ai.data && Object.values(ai.data.features).some(Boolean);
   const drivers = useMemo(() => [...(d.explanation?.increases ?? []).slice(0, 5), ...(d.explanation?.decreases ?? []).slice(0, 2)], [d.explanation]);
@@ -61,7 +64,7 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
         actions: kept.map((r) => ({ id: r.id, description: r.description.trim(), due_offset_days: r.due_offset_days, intervention_type: r.id ? undefined : "custom" })),
         guide_text: guide, comment: comment || null, readiness_reason: readinessReason || null,
       });
-      toast("ok", "Discharge approved. The care plan is locked and sent to the coordinator's worklist.");
+      toast("ok", `Discharge approved and handed over to ${d.coordinator ?? "the care coordinator"}, who completes their checklist and discharges the patient.`);
       setApproving(false);
       reload();
     } catch (e) {
@@ -184,22 +187,29 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
         </Section>
       )}
 
+      {(plan || !admitted) && (
+        <Section title="Discharge checklist" tour="doc-checklist">
+          <DischargeChecklist d={d} reload={reload} />
+        </Section>
+      )}
+
       {pending && canAct && admitted && (
         <div className="card row" style={{ position: "sticky", bottom: 0 }}>
-          <span className="muted">{kept.length} actions kept{openItems.length ? ` · ${openItems.length} checklist items open` : ""}</span>
+          <span className="muted">{kept.length} actions kept{openItems.length ? ` · ${openItems.length} of your checklist items open` : " · your checklist items done"}</span>
           <span className="spacer" />
           <button className="btn danger" onClick={() => setHolding(true)} disabled={busy}>Hold discharge</button>
-          <button className="btn primary" onClick={() => setApproving(true)} disabled={busy || !kept.length || !guide.trim()} data-tour="doc-approve">Approve discharge &amp; care plan</button>
+          <button className="btn primary" onClick={() => setApproving(true)} disabled={busy || !kept.length || !guide.trim()} data-tour="doc-approve">Approve discharge &amp; hand over</button>
         </div>
       )}
       {!pending && plan && <p className="muted">Status: <StatusChip status={plan.status} /> {plan.approved_with_changes != null && (plan.approved_with_changes ? "· approved with changes to the suggested actions" : "· approved as suggested")}</p>}
 
       <Dialog title="Approve discharge and care plan?" open={approving} onClose={() => setApproving(false)}
               footer={<><button className="btn" onClick={() => setApproving(false)}>Cancel</button>
-                <button className="btn primary" disabled={busy || (openItems.length > 0 && !readinessReason.trim())} onClick={approve}>Approve and discharge</button></>}>
-        <p>This marks {d.patient.full_name} fit for discharge, discharges them now, locks the plan ({kept.length} actions) and the guide, and sends the follow-up work to {d.coordinator ?? "a care coordinator"}.</p>
+                <button className="btn primary" disabled={busy || (openItems.length > 0 && !readinessReason.trim())} onClick={approve}>Approve and hand over</button></>}>
+        <p>This marks {d.patient.full_name} fit for discharge and locks the plan ({kept.length} actions) and the guide. {d.coordinator ?? "The care coordinator"} is notified,
+          completes their checklist items (follow-up booking, transport, caregiver, teach-back, consent, emergency instructions) and then discharges the patient, which starts the follow-up plan.</p>
         {openItems.length > 0 && (
-          <Field label={`Reason (${openItems.length} discharge checklist items are still open)`}>
+          <Field label={`Reason (${openItems.length} of your checklist items are still open)`}>
             <textarea value={readinessReason} onChange={(e) => setReadinessReason(e.target.value)} placeholder="e.g. Family will arrange transport" />
           </Field>
         )}

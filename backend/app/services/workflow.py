@@ -67,6 +67,8 @@ READINESS_ITEMS = [
      "coordinator"),
 ]
 READINESS_LABELS = {k: label for k, label, _ in READINESS_ITEMS}
+READINESS_OWNERS = {k: owner for k, _, owner in READINESS_ITEMS}
+OWNER_LABEL = {"clinician": "doctor", "coordinator": "care coordinator"}
 
 
 def bad_request(code: str, message: str, status: int = 422) -> HTTPException:
@@ -117,15 +119,41 @@ def ensure_readiness_items(db: Session, enc: Encounter) -> list[ReadinessItem]:
                   if r.item_key in order else 99)
 
 
-def open_mandatory_items(db: Session, enc: Encounter) -> list[ReadinessItem]:
+def open_mandatory_items(db: Session, enc: Encounter,
+                         owner: str | None = None) -> list[ReadinessItem]:
     return [r for r in ensure_readiness_items(db, enc)
-            if r.mandatory and r.status not in (ItemStatus.DONE, ItemStatus.NA)]
+            if r.mandatory and r.status not in (ItemStatus.DONE, ItemStatus.NA)
+            and (owner is None or r.owner_role == owner)]
+
+
+def handover_pending(db: Session, enc: Encounter) -> bool:
+    """Doctor approved discharge; the coordinator's checklist + confirmation is outstanding."""
+    if enc.status != EncounterStatus.ADMITTED or enc.readiness != Readiness.FIT_FOR_DISCHARGE:
+        return False
+    plan = current_plan(db, enc.id)
+    return bool(plan and plan.status in (ReviewStatus.APPROVED, ReviewStatus.MODIFIED))
 
 
 def set_readiness_item(db: Session, enc: Encounter, key: str, status: ItemStatus,
                        note: str | None, user: User) -> ReadinessItem:
+    """Each item is completed only by its owner: the doctor's items before approving
+    discharge, the coordinator's items after the doctor hands the patient over."""
     if key not in READINESS_LABELS:
         raise bad_request("unknown_item", "Unknown checklist item", 404)
+    owner = READINESS_OWNERS[key]
+    if user.role.value != owner:
+        raise bad_request("not_item_owner",
+                          f"Only the {OWNER_LABEL[owner]} completes "
+                          f"\"{READINESS_LABELS[key]}\"", 403)
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("already_discharged", "The checklist closes at discharge", 409)
+    pending = handover_pending(db, enc)
+    if owner == "clinician" and pending:
+        raise bad_request("locked", "Your checklist items were locked when you approved "
+                                    "discharge", 409)
+    if owner == "coordinator" and not pending:
+        raise bad_request("awaiting_doctor", "Coordinator items open after the doctor "
+                                             "approves discharge", 409)
     item = next(r for r in ensure_readiness_items(db, enc) if r.item_key == key)
     item.status = status
     item.note = note
@@ -144,11 +172,13 @@ def set_readiness(db: Session, enc: Encounter, readiness: Readiness, reason: str
     reason = (reason or "").strip() or None
     if readiness in (Readiness.NOT_FIT_FOR_DISCHARGE, Readiness.DISCHARGE_POSTPONED) and not reason:
         raise bad_request("reason_required", "A reason is required for this readiness state")
-    open_items = open_mandatory_items(db, enc) if readiness == Readiness.FIT_FOR_DISCHARGE else []
+    # The doctor answers for the doctor's items; coordinator items are checked at handover
+    open_items = (open_mandatory_items(db, enc, "clinician")
+                  if readiness == Readiness.FIT_FOR_DISCHARGE else [])
     if open_items and not reason:
         names = ", ".join(READINESS_LABELS[i.item_key] for i in open_items)
         raise bad_request("open_checklist_items",
-                          f"{len(open_items)} checklist items are open ({names}). "
+                          f"{len(open_items)} of your checklist items are open ({names}). "
                           "Type a reason to mark fit anyway.")
     before = enc.readiness.value
     enc.readiness = readiness
@@ -361,7 +391,8 @@ def _same_actions(suggested: list[dict] | None, final: list[dict]) -> bool:
 def approve_discharge(db: Session, enc: Encounter, user: User, actions: list[dict],
                       guide_text: str | None, comment: str | None,
                       readiness_reason: str | None) -> CarePlan:
-    """Doctor's single decision: lock the plan, mark fit, discharge, start follow-up."""
+    """Doctor's decision: lock the plan, mark fit and hand over to the care coordinator,
+    who completes their checklist items and confirms the discharge."""
     if enc.status != EncounterStatus.ADMITTED:
         raise bad_request("not_admitted", "This patient has already been discharged", 409)
     plan = current_plan(db, enc.id)
@@ -383,8 +414,53 @@ def approve_discharge(db: Session, enc: Encounter, user: User, actions: list[dic
     else:
         modify_plan(db, plan, user, actions, comment)
     set_readiness(db, enc, Readiness.FIT_FOR_DISCHARGE, readiness_reason, user)
-    discharge(db, enc, user)
+    hand_over(db, enc, user)
     return plan
+
+
+def hand_over(db: Session, enc: Encounter, user: User) -> User | None:
+    """Notify the coordinator that the doctor approved discharge (checklist is theirs now)."""
+    coord = pick_coordinator(db, enc)
+    if coord and not enc.assigned_coordinator_id:
+        enc.assigned_coordinator_id = coord.id
+    open_items = open_mandatory_items(db, enc, "coordinator")
+    title = (f"Discharge approved by {user.full_name}: complete the discharge checklist "
+             f"({len(open_items)} items) for {enc.patient.full_name} ({enc.encounter_code})")
+    if coord:
+        db.add(Notification(user_id=coord.id, kind="discharge_handover", title=title,
+                            ref=f"handover:{enc.id}"))
+    else:
+        db.add(Notification(role=Role.COORDINATOR.value, department_id=enc.department_id,
+                            kind="discharge_handover", title=title, ref=f"handover:{enc.id}"))
+    audit_chain.record(db, user, "discharge.handover", "encounter", enc.id, {
+        "coordinator_id": coord.id if coord else None,
+        "open_coordinator_items": [i.item_key for i in open_items]})
+    return coord
+
+
+def confirm_discharge(db: Session, enc: Encounter, user: User, reason: str | None) -> Encounter:
+    """Coordinator: after their checklist items, discharge and start the follow-up plan."""
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("already_discharged", "Encounter already discharged", 409)
+    if not handover_pending(db, enc):
+        raise bad_request("awaiting_doctor",
+                          "The doctor has not approved discharge for this patient")
+    reason = (reason or "").strip() or None
+    open_items = open_mandatory_items(db, enc, "coordinator")
+    if open_items and not reason:
+        names = ", ".join(READINESS_LABELS[i.item_key] for i in open_items)
+        raise bad_request("open_checklist_items",
+                          f"{len(open_items)} of your checklist items are open ({names}). "
+                          "Type a reason to discharge anyway.")
+    audit_chain.record(db, user, "discharge.confirm", "encounter", enc.id, {
+        "open_items": [i.item_key for i in open_items], "reason": reason})
+    discharge(db, enc, user)
+    if enc.attending_clinician_id:
+        db.add(Notification(user_id=enc.attending_clinician_id, kind="discharged",
+                            ref=f"encounter:{enc.id}",
+                            title=f"{enc.patient.full_name} ({enc.encounter_code}) discharged by "
+                                  f"{user.full_name}; follow-up plan started"))
+    return enc
 
 
 def hold_discharge(db: Session, enc: Encounter, user: User, readiness: Readiness,

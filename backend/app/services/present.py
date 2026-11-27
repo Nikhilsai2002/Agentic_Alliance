@@ -71,6 +71,9 @@ def doctor_status(enc: Encounter, plan: CarePlan | None) -> str:
         return "APPROVED"
     if enc.readiness in (Readiness.NOT_FIT_FOR_DISCHARGE, Readiness.DISCHARGE_POSTPONED):
         return "HELD"
+    if (plan and enc.readiness == Readiness.FIT_FOR_DISCHARGE
+            and plan.status in (ReviewStatus.APPROVED, ReviewStatus.MODIFIED)):
+        return "AWAITING_COORDINATOR"  # doctor approved; coordinator checklist + discharge
     if not enc.evaluated_at or not plan:
         return "AWAITING_EVALUATION"
     if plan.status == ReviewStatus.PENDING:
@@ -250,7 +253,8 @@ def front_desk_detail(db: Session, enc: Encounter) -> dict:
         "view": "front_desk",
         "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
                          "age_band": p.age_band, "preferred_language": p.preferred_language,
-                         "phone": p.phone_e164, "is_synthetic": p.is_synthetic},
+                         "phone": p.phone_e164, "is_synthetic": p.is_synthetic,
+                         "aadhaar": f"XXXX XXXX {p.aadhaar_last4}" if p.aadhaar_last4 else None},
         "encounters": [{"id": e.id, "encounter_code": e.encounter_code,
                         "department": e.department.name, "status": e.status.value,
                         "admitted_at": iso(e.admitted_at), "discharged_at": iso(e.discharged_at),
@@ -311,7 +315,9 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
         "readiness_items": [{"item_key": i.item_key,
                              "label": workflow.READINESS_LABELS[i.item_key],
                              "status": i.status.value, "owner_role": i.owner_role,
-                             "note": i.note, "done_at": iso(i.done_at)} for i in items],
+                             "note": i.note, "done_at": iso(i.done_at),
+                             "done_by": user_name(db, i.done_by)} for i in items],
+        "handover_pending": workflow.handover_pending(db, enc),
         "follow_ups": [follow_up_out(db, r) for r in db.scalars(
             select(FollowUpRecord).where(FollowUpRecord.encounter_id == enc.id)
             .order_by(FollowUpRecord.id.desc()))],

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Tour } from "./components/Tour";
+import { Icd9Finder, openIcd9Finder } from "./components/icd9";
+import { HandoversPage } from "./pages/coordinator/Handovers";
 import { tourSteps } from "./tourSteps";
 import type { Health } from "./api";
-import { api, useApi } from "./api";
+import { api, post, useApi } from "./api";
 import { NewAdmissionPage } from "./pages/NewAdmission";
 import { TimeMachinePage } from "./pages/admin/TimeMachine";
 import { AuthProvider, ROLE_LABEL, useAuth, type Role } from "./auth";
@@ -52,7 +54,7 @@ const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[
   ] },
   coordinator: { home: "/coordinator", groups: [
     { title: "Care coordination", items: [
-      { to: "/coordinator", label: "Dashboard" }, { to: "/worklist", label: "Worklist" },
+      { to: "/coordinator", label: "Dashboard" }, { to: "/handovers", label: "Discharge handovers" }, { to: "/worklist", label: "Worklist" },
       { to: "/escalations", label: "Escalations" }] },
   ] },
   leader: { home: "/leadership", groups: [
@@ -107,10 +109,56 @@ function Guard({ roles, children }: { roles: Role[]; children: React.ReactElemen
   return children;
 }
 
-function NotificationsBell() {
-  const { data } = useApi<{ unread: number }>("/api/notifications");
-  if (!data?.unread) return null;
-  return <NavLink to="/escalations" className="badge band-high" title="Unread notifications">{data.unread} new</NavLink>;
+interface Note { id: number; kind: string; title: string; ref: string | null; created_at: string; read: boolean }
+
+/** Where a notification leads: handovers → coordinator's care page, escalations → list. */
+function noteLink(ref: string | null, role: Role): string {
+  const [kind, id] = (ref ?? "").split(":");
+  if (kind === "handover") return `/care/${id}`;
+  if (kind === "encounter") return role === "clinician" ? `/patients/${id}?tab=discharge` : `/patients/${id}`;
+  if (kind === "escalation") return "/escalations";
+  return "/";
+}
+
+function NotificationsBell({ role }: { role: Role }) {
+  const { data, reload } = useApi<{ items: Note[]; unread: number }>("/api/notifications");
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  const loc = useLocation();
+  useEffect(() => { reload(); }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const t = setInterval(reload, 30_000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data) return null;
+  async function go(n: Note) {
+    setOpen(false);
+    if (!n.read) await post(`/api/notifications/${n.id}/read`).catch(() => {});
+    reload();
+    nav(noteLink(n.ref, role));
+  }
+  return (
+    <span className="notif-wrap">
+      <button className={`btn small ${data.unread ? "primary" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        🔔 {data.unread ? `${data.unread} new` : "Notifications"}
+      </button>
+      {open && (
+        <div className="notif-menu" role="menu">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong>Notifications</strong>
+            {data.unread > 0 && <button className="btn small ghost" onClick={() => post("/api/notifications/read-all").then(reload)}>Mark all read</button>}
+          </div>
+          {!data.items.length ? <p className="muted">Nothing yet.</p> : (
+            <ul className="checklist">{data.items.slice(0, 12).map((n) => (
+              <li key={n.id} className={n.read ? "" : "unread"} role="menuitem" tabIndex={0} onClick={() => go(n)} onKeyDown={(e) => e.key === "Enter" && go(n)}>
+                <span className="grow">{n.read ? n.title : <strong>{n.title}</strong>}<span className="cell-sub">{new Date(n.created_at).toLocaleString("en-IN")}</span></span>
+              </li>
+            ))}</ul>
+          )}
+        </div>
+      )}
+    </span>
+  );
 }
 
 /** Scroll to #section links (e.g. KPI cards on the leadership page); otherwise to the top. */
@@ -168,7 +216,10 @@ function Shell({ health }: { health: Health }) {
         {health.demo_mode && <span className="badge-synthetic">Demo · synthetic data</span>}
         {user && (
           <>
-            {(user.role === "clinician" || user.role === "admin") && <NotificationsBell />}
+            {!user.must_change_password && (user.role === "front_desk" || user.role === "clinician") && (
+              <button className="btn small" onClick={() => openIcd9Finder()} title="Look up ICD-9 codes by disease or code">ICD-9 codes</button>
+            )}
+            {!user.must_change_password && user.role !== "front_desk" && <NotificationsBell role={user.role} />}
             {/* Department-scoped staff show their department (e.g. "Cardiology"), others their role */}
             <span className="who" title={`${ROLE_LABEL[user.role]}${user.department_name ? ` · ${user.department_name}` : ""}`}>
               {user.full_name}<small>{user.department_name ?? ROLE_LABEL[user.role]}</small>
@@ -217,6 +268,7 @@ function Shell({ health }: { health: Health }) {
               <Route path="/patients/:id" element={<Guard roles={all}><PatientRecord /></Guard>} />
               <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator", "leader"]}><EscalationsPage /></Guard>} />
               <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
+              <Route path="/handovers" element={<Guard roles={["coordinator", "admin"]}><HandoversPage /></Guard>} />
               <Route path="/worklist" element={<Guard roles={["coordinator", "admin", "clinician"]}><WorklistPage /></Guard>} />
               <Route path="/care/:id" element={<Guard roles={["coordinator", "admin", "clinician"]}><CarePlanPage /></Guard>} />
               <Route path="/leadership" element={<Guard roles={["leader", "admin"]}><LeadershipOverview /></Guard>} />
@@ -228,6 +280,7 @@ function Shell({ health }: { health: Health }) {
             </Routes>
           </main>
           <ScrollManager />
+          {(user.role === "front_desk" || user.role === "clinician") && <Icd9Finder />}
           {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
         </div>
       )}

@@ -7,7 +7,7 @@ import re
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.routes.common import get_encounter
 from app.security import STAFF, require_role
-from app.services import audit_chain, knowledge, present, workflow
+from app.services import audit_chain, beds, icd9, identity, knowledge, present, workflow
 
 router = APIRouter(tags=["front desk"])
 FRONT = (Role.FRONT_DESK,)
@@ -34,7 +34,7 @@ ROUTERS = (Role.FRONT_DESK, Role.ADMIN)  # may change assignments
 READMIT_WINDOW_DAYS = 30
 
 AGE_BANDS = [f"[{a}-{a + 10})" for a in range(0, 100, 10)]
-ICD9_RE = re.compile(r"^(V\d{2}(\.\d{1,2})?|E\d{3}(\.\d)?|\d{3}(\.\d{1,2})?)$", re.IGNORECASE)
+ICD9_RE = icd9.CODE_RE
 CHOICES = {"A1Cresult": {"", "Norm", ">7", ">8"}, "max_glu_serum": {"", "Norm", ">200", ">300"},
            "change": {"Ch", "No"}, "diabetesMed": {"Yes", "No"},
            "insulin": {"No", "Steady", "Up", "Down"}, "gender": {"Male", "Female"},
@@ -44,6 +44,7 @@ CHOICES = {"A1Cresult": {"", "Norm", ">7", ">8"}, "max_glu_serum": {"", "Norm", 
 class AdmissionIn(BaseModel):
     mrn: str | None = Field(None, max_length=40, description="Leave empty to generate")
     full_name: str = Field(min_length=2, max_length=120)
+    aadhaar: str = Field(min_length=12, max_length=16, description="12 digits; never stored")
     gender: str
     age: str
     phone_e164: str | None = Field(None, max_length=20)
@@ -73,6 +74,14 @@ class AdmissionIn(BaseModel):
     insulin: str = "No"
     is_synthetic: bool = True
 
+    @field_validator("aadhaar")
+    @classmethod
+    def _aadhaar(cls, v):
+        digits = identity.clean_aadhaar(v)
+        if not identity.valid_aadhaar(digits):
+            raise ValueError("Aadhaar number must be 12 digits (never starting with 0 or 1)")
+        return digits
+
     @field_validator("age")
     @classmethod
     def _age(cls, v):
@@ -97,6 +106,13 @@ class AdmissionIn(BaseModel):
         if v not in CHOICES[info.field_name]:
             raise ValueError(f"must be one of {sorted(CHOICES[info.field_name])}")
         return v
+
+    @model_validator(mode="after")
+    def _distinct_diagnoses(self):
+        problem = icd9.duplicate_diagnosis(self.diag_1, self.diag_2, self.diag_3)
+        if problem:
+            raise ValueError(problem)
+        return self
 
 
 def next_mrn(db: Session) -> str:
@@ -134,7 +150,8 @@ def readmission_check(db: Session, patient: Patient | None) -> dict:
         "patient": {"id": patient.id, "mrn": patient.mrn, "full_name": patient.full_name,
                     "sex": patient.sex, "age_band": patient.age_band,
                     "phone_e164": patient.phone_e164,
-                    "preferred_language": patient.preferred_language},
+                    "preferred_language": patient.preferred_language,
+                    "aadhaar_last4": patient.aadhaar_last4},
         "currently_admitted": present.iso(open_enc.admitted_at) if open_enc else None,
         "open_encounter_code": open_enc.encounter_code if open_enc else None,
         "last_discharge": None if not prev else {
@@ -152,6 +169,66 @@ def readmission_check(db: Session, patient: Patient | None) -> dict:
 @router.get("/api/admissions/next-mrn")
 def suggest_mrn(db: Session = Depends(get_db), _: User = Depends(require_role(*FRONT))):
     return {"mrn": next_mrn(db)}
+
+
+LOOKUP = (Role.FRONT_DESK, Role.CLINICIAN, Role.COORDINATOR, Role.ADMIN)
+
+
+@router.get("/api/icd9/search")
+def icd9_search(q: str = Query("", max_length=100), _: User = Depends(require_role(*LOOKUP))):
+    """ICD-9 dictionary: by code ('428', '250.0') or by disease words ('heart failure')."""
+    return {"query": q, "items": icd9.search(q), "total_codes": len(icd9.codes())}
+
+
+@router.get("/api/icd9/code/{code}")
+def icd9_code(code: str, _: User = Depends(require_role(*LOOKUP))):
+    c = icd9.normalize(code)
+    return {"code": c, "valid_format": bool(icd9.CODE_RE.match(c)), "name": icd9.name(c)}
+
+
+class SuggestIn(BaseModel):
+    query: str = Field(min_length=2, max_length=200)
+
+
+@router.post("/api/icd9/ai-suggest")
+def icd9_ai_suggest(body: SuggestIn, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(*LOOKUP))):
+    out = icd9.ai_suggest(db, body.query, user)
+    audit_chain.record(db, user, "ai.code_lookup", "icd9", None,
+                       {"results": len(out["items"]), "ai_used": out["ai_used"]})
+    db.commit()
+    return out
+
+
+@router.get("/api/departments/{department_id}/beds")
+def department_beds(department_id: int, exclude_encounter_id: int | None = None,
+                    db: Session = Depends(get_db),
+                    _: User = Depends(require_role(Role.FRONT_DESK, Role.ADMIN))):
+    """Vacant beds and the bed that would be auto-assigned next."""
+    dept = db.get(Department, department_id)
+    if not dept:
+        raise HTTPException(404, {"code": "not_found", "message": "Department not found"})
+    return beds.summary(db, dept, exclude_encounter_id)
+
+
+class IdentifyIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    aadhaar: str = Field(min_length=1, max_length=20)
+
+
+@router.post("/api/admissions/identify")
+def identify(body: IdentifyIn, db: Session = Depends(get_db),
+             _: User = Depends(require_role(*FRONT))):
+    """Automatic returning-patient check: full name + Aadhaar together.
+    POST so the Aadhaar number never appears in a URL or access log."""
+    try:
+        patient, match = identity.resolve(db, body.full_name, body.aadhaar)
+    except HTTPException as exc:
+        return {"match": "conflict" if exc.status_code == 409 else "invalid",
+                "message": exc.detail["message"], "exists": False}
+    if not patient:
+        return {**match, "exists": False, "next_mrn": next_mrn(db)}
+    return {**readmission_check(db, patient), "match": "existing"}
 
 
 @router.get("/api/admissions/check")
@@ -193,13 +270,27 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
     doctor = _staff(db, body.attending_clinician_id, Role.CLINICIAN, dept, "doctor")
     coord = _staff(db, body.assigned_coordinator_id, Role.COORDINATOR, dept, "care coordinator")
 
-    mrn = (body.mrn or "").strip().upper() or next_mrn(db)
-    patient = db.scalar(select(Patient).where(func.upper(Patient.mrn) == mrn))
+    # Returning patient = same full name AND same Aadhaar number (checked together)
+    patient, _match = identity.resolve(db, body.full_name, body.aadhaar)
+    if patient:
+        mrn = patient.mrn
+    else:
+        mrn = (body.mrn or "").strip().upper() or next_mrn(db)
+        by_mrn = db.scalar(select(Patient).where(func.upper(Patient.mrn) == mrn))
+        if by_mrn:
+            # Older record without Aadhaar and the same name: link it; otherwise refuse
+            if by_mrn.aadhaar_hash or not identity.same_name(by_mrn.full_name, body.full_name):
+                raise HTTPException(409, {"code": "mrn_taken",
+                                          "message": f"{mrn} belongs to another patient"})
+            patient = by_mrn
+            identity.attach(patient, body.aadhaar)
     info = readmission_check(db, patient)
     if info.get("currently_admitted"):
         raise HTTPException(409, {"code": "already_admitted",
                                   "message": f"{mrn} is already admitted "
                                              f"({info['open_encounter_code']})"})
+    # Ward and bed come from live vacancies (first free bed unless one is chosen)
+    ward, bed = beds.allocate(db, dept, body.bed_number, body.ward)
     if patient:
         # Keep contact details current
         patient.phone_e164 = body.phone_e164 or patient.phone_e164
@@ -209,6 +300,7 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
                           age_band=body.age, phone_e164=(body.phone_e164 or None),
                           preferred_language=body.preferred_language,
                           is_synthetic=body.is_synthetic)
+        identity.attach(patient, body.aadhaar)
         db.add(patient)
         db.flush()
 
@@ -227,7 +319,7 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
                                          (info["last_discharge"]["number_inpatient"] or 0) + 1)
     enc = Encounter(patient_id=patient.id, department_id=dept.id, is_synthetic=body.is_synthetic,
                     attending_clinician_id=doctor.id, assigned_coordinator_id=coord.id if coord else None,
-                    ward=(body.ward or None), bed_number=(body.bed_number or None),
+                    ward=ward, bed_number=bed,
                     is_readmission=readmission, readmission_of_id=prev_id,
                     high_priority=readmission, medications_json={"insulin": body.insulin},
                     **fields)
@@ -270,9 +362,14 @@ def update_stay(encounter_id: int, body: StayIn, db: Session = Depends(get_db),
     data = body.model_dump(exclude_unset=True)
     if "preferred_language" in data and data["preferred_language"] not in CHOICES["preferred_language"]:
         raise HTTPException(422, {"code": "bad_language", "message": "Unsupported language"})
-    for k in ("ward", "bed_number", "discharge_disposition"):
-        if k in data:
-            setattr(enc, k, (data[k] or None))
+    if ("bed_number" in data or "ward" in data) and enc.status == EncounterStatus.ADMITTED:
+        # A bed move must go to a vacant bed (the ward follows the bed)
+        enc.ward, enc.bed_number = beds.allocate(
+            db, enc.department, data.get("bed_number", enc.bed_number),
+            data.get("ward", enc.ward), exclude_encounter_id=enc.id)
+        data["ward"], data["bed_number"] = enc.ward, enc.bed_number
+    if "discharge_disposition" in data:
+        enc.discharge_disposition = data["discharge_disposition"] or None
     for k in ("phone_e164", "preferred_language"):
         if k in data and data[k] is not None:
             setattr(enc.patient, k, data[k] or None)

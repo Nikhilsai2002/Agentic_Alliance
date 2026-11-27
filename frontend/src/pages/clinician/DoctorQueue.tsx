@@ -7,7 +7,7 @@ import type { EncounterSummary, Escalation } from "../../types";
 
 const STATES: [string, string][] = [
   ["", "All"], ["AWAITING_EVALUATION", "Awaiting evaluation"], ["READY_FOR_REVIEW", "Ready for discharge review"],
-  ["HELD", "Discharge held"], ["APPROVED", "Approved"],
+  ["HELD", "Discharge held"], ["AWAITING_COORDINATOR", "Approved: with coordinator"], ["APPROVED", "Discharged"],
 ];
 const LABEL: Record<string, string> = Object.fromEntries(STATES.filter(([k]) => k));
 
@@ -57,7 +57,7 @@ export function DoctorQueue() {
 }
 
 interface Dash {
-  kpis: { assigned_inpatients: number; awaiting_evaluation: number; ready_for_review: number; held: number; approved: number; high_risk: number; readmissions: number; open_escalations: number };
+  kpis: { assigned_inpatients: number; awaiting_evaluation: number; ready_for_review: number; held: number; with_coordinator: number; approved: number; high_risk: number; readmissions: number; open_escalations: number };
   awaiting_evaluation: EncounterSummary[]; ready_for_review: EncounterSummary[]; held: EncounterSummary[]; escalations: Escalation[];
 }
 
@@ -75,7 +75,8 @@ export function DoctorDashboard() {
         <Kpi label="Awaiting evaluation" value={k.awaiting_evaluation} tone={k.awaiting_evaluation ? "warn" : undefined} to="/doctor/queue?status=AWAITING_EVALUATION" />
         <Kpi label="Ready for discharge review" value={k.ready_for_review} tone="warn" to="/doctor/queue?status=READY_FOR_REVIEW" />
         <Kpi label="Discharge held" value={k.held} to="/doctor/queue?status=HELD" />
-        <Kpi label="Approved discharges" value={k.approved} tone="ok" to="/doctor/queue?status=APPROVED" />
+        <Kpi label="Approved: with coordinator" value={k.with_coordinator} hint="Coordinator completes checklist and discharges" to="/doctor/queue?status=AWAITING_COORDINATOR" />
+        <Kpi label="Discharged" value={k.approved} tone="ok" to="/doctor/queue?status=APPROVED" />
         <Kpi label="High-risk inpatients" value={k.high_risk} tone={k.high_risk ? "alert" : undefined} hint="After evaluation" />
         <Kpi label="30-day readmissions" value={k.readmissions} tone={k.readmissions ? "alert" : undefined} />
         <Kpi label="Open escalations" value={k.open_escalations} tone={k.open_escalations ? "alert" : undefined} to="/escalations" />

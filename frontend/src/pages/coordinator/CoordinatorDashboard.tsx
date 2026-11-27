@@ -4,6 +4,7 @@ import { ErrorBox, Kpi, KpiRow, Loading, PageHeader, Section, StatusChip } from 
 import { dateTime } from "../../format";
 import type { Intervention, WorklistRow } from "../../types";
 import { WorklistTable } from "./Worklist";
+import { HandoverTable, type HandoverRow } from "./Handovers";
 
 type Due = Intervention & { patient: { mrn: string; full_name: string } };
 interface Dash {
@@ -34,20 +35,28 @@ function DueList({ items, empty }: { items: Due[]; empty: string }) {
 
 export function CoordinatorDashboard() {
   const { data, error, loading, reload } = useApi<Dash>("/api/dashboard/coordinator");
+  const handovers = useApi<{ items: HandoverRow[] }>("/api/handovers");
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorBox message={error ?? "No data"} onRetry={reload} />;
   const k = data.kpis;
+  const waiting = handovers.data?.items ?? [];
   return (
     <>
       <PageHeader title="Coordinator dashboard" subtitle={`Discharged patients with approved care plans (${data.scope}). You carry out approved plans; you do not change predictions or make clinical decisions.`}
                   actions={<Link className="btn primary" to="/worklist">Open worklist</Link>} />
       <KpiRow>
+        <Kpi label="Discharge handovers" value={waiting.length} tone={waiting.length ? "warn" : undefined} hint="Doctor approved; your checklist" to="/handovers" />
         <Kpi label="Assigned patients" value={k.assigned_patients} to="/worklist" />
         <Kpi label="Pending activities" value={k.pending_activities} tone="warn" hint={`across ${data.patients.pending} patients`} to="/worklist?activity=pending" />
         <Kpi label="Overdue activities" value={k.overdue_activities} tone={k.overdue_activities ? "alert" : undefined} hint={`across ${data.patients.overdue} patients`} to="/worklist?activity=overdue" />
         <Kpi label="Completed activities" value={k.completed_activities} tone="ok" hint={`across ${data.patients.completed} patients`} to="/worklist?activity=completed" />
         <Kpi label="Escalated cases" value={k.escalated_cases} tone={k.escalated_cases ? "alert" : undefined} to="/escalations" />
       </KpiRow>
+      {waiting.length > 0 && (
+        <Section title="Waiting for your discharge checklist" tour="co-handovers" actions={<Link className="btn small" to="/handovers">All handovers</Link>}>
+          <HandoverTable rows={waiting.slice(0, 6)} />
+        </Section>
+      )}
       <div className="grid-2">
         <Section title="Overdue" tour="overdue"><DueList items={data.overdue} empty="Nothing overdue." /></Section>
         <Section title="Due next"><DueList items={data.upcoming} empty="Nothing scheduled." /></Section>

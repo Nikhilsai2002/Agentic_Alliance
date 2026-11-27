@@ -18,20 +18,61 @@ def _plan(c, enc_id):
     return r.json()
 
 
-def _tick_all(c, enc_id):
+def _tick(c, enc_id, owner):
     for item in c.get(f"/api/readiness/{enc_id}").json():
-        c.put(f"/api/readiness/{enc_id}/{item['item_key']}", json={"status": "DONE"})
+        if item["owner_role"] == owner:
+            r = c.put(f"/api/readiness/{enc_id}/{item['item_key']}", json={"status": "DONE"})
+            assert r.status_code == 200, r.text
 
 
-def _discharged_patient(c, db, i=590):
+def _discharged_patient(login, db, i=590):
+    """Doctor approves + ticks their items; coordinator ticks theirs and confirms discharge."""
+    c, coord = login("clinician"), login("coordinator")
     enc = make_encounter(db, i)
     plan = _plan(c, enc.id)
     assert c.post(f"/api/clinical-reviews/{plan['id']}/approve", json={}).status_code == 200
-    _tick_all(c, enc.id)
+    _tick(c, enc.id, "clinician")
     assert c.put(f"/api/encounters/{enc.id}/discharge-readiness",
                  json={"readiness": "FIT_FOR_DISCHARGE"}).status_code == 200
-    assert c.post(f"/api/encounters/{enc.id}/discharge").status_code == 200
+    _tick(coord, enc.id, "coordinator")
+    r = coord.post(f"/api/encounters/{enc.id}/discharge")
+    assert r.status_code == 200 and r.json()["status"] == "DISCHARGED", r.text
     return enc
+
+
+def test_checklist_items_belong_to_their_owner_and_handover(login, db):
+    """Doctor ticks only doctor items; coordinator items open after the doctor approves;
+    the coordinator confirms discharge (reason needed while their items are open)."""
+    doc, coord = login("clinician"), login("coordinator")
+    enc = make_encounter(db, 77)
+    plan = _plan(doc, enc.id)
+    items = doc.get(f"/api/readiness/{enc.id}").json()
+    mine = next(i["item_key"] for i in items if i["owner_role"] == "clinician")
+    theirs = next(i["item_key"] for i in items if i["owner_role"] == "coordinator")
+    assert doc.put(f"/api/readiness/{enc.id}/{theirs}", json={"status": "DONE"}).status_code == 403
+    assert coord.put(f"/api/readiness/{enc.id}/{mine}", json={"status": "DONE"}).status_code == 403
+    assert coord.put(f"/api/readiness/{enc.id}/{theirs}",
+                     json={"status": "DONE"}).status_code == 409  # doctor has not approved
+    assert login("admin").put(f"/api/readiness/{enc.id}/{mine}",
+                              json={"status": "DONE"}).status_code == 403
+    _tick(doc, enc.id, "clinician")
+    # coordinator items no longer block the doctor's FIT decision
+    doc.post(f"/api/clinical-reviews/{plan['id']}/approve", json={})
+    assert doc.put(f"/api/encounters/{enc.id}/discharge-readiness",
+                   json={"readiness": "FIT_FOR_DISCHARGE"}).status_code == 200
+    assert doc.post(f"/api/encounters/{enc.id}/discharge").status_code == 403  # not the doctor
+    detail = coord.get(f"/api/encounters/{enc.id}").json()
+    assert detail["handover_pending"] and detail["doctor_status"] == "AWAITING_COORDINATOR"
+    assert enc.id in {h["id"] for h in coord.get("/api/handovers").json()["items"]}
+    assert doc.put(f"/api/readiness/{enc.id}/{mine}",
+                   json={"status": "NOT_STARTED"}).status_code == 409  # locked after approval
+    blocked = coord.post(f"/api/encounters/{enc.id}/discharge")
+    assert blocked.status_code == 422 and blocked.json()["error"]["code"] == "open_checklist_items"
+    assert coord.put(f"/api/readiness/{enc.id}/{theirs}", json={"status": "DONE"}).status_code == 200
+    ok = coord.post(f"/api/encounters/{enc.id}/discharge", json={"reason": "Family transport"})
+    assert ok.status_code == 200 and ok.json()["status"] == "DISCHARGED"
+    done = {i["item_key"]: i for i in coord.get(f"/api/encounters/{enc.id}").json()["readiness_items"]}
+    assert done[mine]["done_by"] and done[theirs]["done_by"]
 
 
 def test_plan_actions_are_linked_to_band_and_drivers(login, db):
@@ -59,7 +100,7 @@ def test_not_fit_patient_never_gets_coordinator_tasks(login, db):
               json={"readiness": "NOT_FIT_FOR_DISCHARGE",
                     "reason": "Requires continued inpatient observation."})
     assert r.status_code == 200 and r.json()["status"] == "ADMITTED"
-    assert c.post(f"/api/encounters/{enc.id}/discharge").status_code == 422
+    assert login("coordinator").post(f"/api/encounters/{enc.id}/discharge").status_code == 422
     active = db.scalars(select(Intervention).where(
         Intervention.encounter_id == enc.id,
         Intervention.status.in_(["ASSIGNED", "IN_PROGRESS"]))).all()
@@ -119,8 +160,7 @@ def test_modify_records_diff_and_activates_on_discharge(login, db):
 
 
 def test_discharge_activates_assigned_activities_with_due_dates(login, db):
-    c = login("clinician")
-    enc = _discharged_patient(c, db)
+    enc = _discharged_patient(login, db)
     ivs = db.scalars(select(Intervention).where(Intervention.encounter_id == enc.id)).all()
     db.expire_all()
     assigned = [i for i in db.scalars(select(Intervention).where(
@@ -132,8 +172,7 @@ def test_discharge_activates_assigned_activities_with_due_dates(login, db):
 
 
 def test_overdue_is_derived_not_completed(login, db):
-    c = login("clinician")
-    enc = _discharged_patient(c, db, 300)
+    enc = _discharged_patient(login, db, 300)
     clock.advance(20 * 86400)
     items = login("coordinator").get(f"/api/interventions?encounter_id={enc.id}").json()["items"]
     assert items and all(i["display_status"] == "OVERDUE" for i in items)
@@ -142,7 +181,7 @@ def test_overdue_is_derived_not_completed(login, db):
 
 def test_follow_up_escalation_and_clinician_resolution(login, db):
     c = login("clinician")
-    enc = _discharged_patient(c, db, 450)
+    enc = _discharged_patient(login, db, 450)
     coord = login("coordinator")
     call = next(i for i in coord.get(f"/api/interventions?encounter_id={enc.id}")
                 .json()["items"] if "call" in i["intervention_type"])
@@ -223,7 +262,7 @@ def test_admin_user_and_department_management(login):
 
 def test_dashboards_and_leadership_use_verified_outcomes_only(login, db):
     c = login("clinician")
-    enc = _discharged_patient(c, db, 100)
+    enc = _discharged_patient(login, db, 100)
     lead = login("leader")
     before = lead.get("/api/analytics/leadership").json()["verified"]["total"]
     assert c.post(f"/api/outcomes/{enc.id}", json={"status": "READMITTED_30D"}).status_code == 200

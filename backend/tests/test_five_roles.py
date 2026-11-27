@@ -116,7 +116,8 @@ def test_governance_switches_features_and_roles(login, db, fake_ai):
 
 def test_approve_discharge_hold_packet_translation(login, db, fake_ai):
     fd, doc, coord = login("frontdesk"), login("clinician"), login("coordinator")
-    e = _admit(fd, db, phone_e164="+919000000001")
+    me = coord.get("/api/auth/me").json()["user"]["id"]
+    e = _admit(fd, db, phone_e164="+919000000001", assigned_coordinator_id=me)
     plan = doc.post(f"/api/encounters/{e['id']}/evaluate").json()["plan"]
     assert doc.post(f"/api/encounters/{e['id']}/hold",
                     json={"readiness": "DISCHARGE_POSTPONED", "reason": "Repeat labs"}
@@ -131,7 +132,15 @@ def test_approve_discharge_hold_packet_translation(login, db, fake_ai):
         "readiness_reason": "Family support confirmed"})
     assert r.status_code == 200, r.text
     assert r.json()["plan"]["approved_with_changes"] is True
-    assert r.json()["encounter"]["status"] == "DISCHARGED"
+    # Doctor's approval hands over to the coordinator; the patient is not yet discharged
+    assert r.json()["encounter"]["status"] == "ADMITTED"
+    assert r.json()["encounter"]["doctor_status"] == "AWAITING_COORDINATOR"
+    notes = coord.get("/api/notifications").json()["items"]
+    note = next(n for n in notes if n["ref"] == f"handover:{e['id']}")
+    assert coord.post(f"/api/notifications/{note['id']}/read").json()["read"] is True
+    done = coord.post(f"/api/encounters/{e['id']}/discharge",
+                      json={"reason": "Transport by family; teach-back on the phone"})
+    assert done.status_code == 200 and done.json()["status"] == "DISCHARGED", done.text
     pid = r.json()["plan"]["id"]
     tr = coord.post(f"/api/care-plans/{pid}/translate", json={"language": "hi"})
     assert tr.status_code == 200 and tr.json()["machine"] is True
@@ -160,6 +169,8 @@ def test_insights_endpoints(login, db):
         "name": "Cardiology", "bed_count": 40, "readmission_cost": 180000,
         "avg_readmission_los": 6})
     assert r.json()["bed_count"] == 40
+    # back to free-text beds so other tests' fixed bed numbers stay valid
+    admin.put(f"/api/departments/{dept.id}", json={"name": "Cardiology", "bed_count": None})
     ops = admin.put("/api/settings/operations", json={"overdue_alert_hours": 24,
                                                       "assumed_risk_reduction": 0.25,
                                                       "default_readmission_cost": 150000,

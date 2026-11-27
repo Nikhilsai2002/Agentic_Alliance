@@ -42,8 +42,16 @@ FEATURES = {
         "description": "Machine translation of the approved guide into regional languages "
                        "(labelled for review by a fluent speaker).",
         "default_roles": ["coordinator", "clinician"]},
+    "code_lookup": {
+        "label": "ICD-9 code finder (AI suggestions)",
+        "description": "When a typed disease is not found in the ICD-9 dictionary, the AI "
+                       "suggests likely codes. Only codes that exist in the dictionary are "
+                       "shown; staff confirm before use. The dictionary search itself is "
+                       "always available.",
+        "default_roles": ["front_desk", "clinician"]},
 }
-ROLE_CHOICES = [Role.CLINICIAN.value, Role.COORDINATOR.value, Role.ADMIN.value]
+ROLE_CHOICES = [Role.FRONT_DESK.value, Role.CLINICIAN.value, Role.COORDINATOR.value,
+                Role.ADMIN.value]
 MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 

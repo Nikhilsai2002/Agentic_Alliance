@@ -15,7 +15,8 @@ from app.services import audit_chain, bands, llm, present
 
 router = APIRouter(tags=["ai governance"])
 ADMIN = require_role(Role.ADMIN)
-AI_ACTIONS = ["encounter.evaluate", "plan.translate", "settings.ai_governance.update",
+AI_ACTIONS = ["encounter.evaluate", "plan.translate", "ai.code_lookup",
+              "settings.ai_governance.update",
               "settings.bands.update", "guideline.upload", "guideline.update", "guideline.delete"]
 
 

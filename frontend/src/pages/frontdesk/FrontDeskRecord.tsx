@@ -9,7 +9,8 @@ import type { FrontDeskRecord, StaffOption } from "../../types";
 const LANGS: [string, string][] = [["en", "English"], ["hi", "Hindi"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"], ["bn", "Bengali"], ["kn", "Kannada"], ["ml", "Malayalam"], ["gu", "Gujarati"], ["es", "Spanish"]];
 const DOCTOR_STATUS: Record<string, string> = {
   AWAITING_EVALUATION: "Waiting for doctor's evaluation", READY_FOR_REVIEW: "Doctor reviewing discharge",
-  HELD: "Discharge on hold", APPROVED: "Discharged", PLAN_DECIDED: "Plan decided",
+  HELD: "Discharge on hold", AWAITING_COORDINATOR: "Discharge approved: coordinator completing checklist",
+  APPROVED: "Discharged", PLAN_DECIDED: "Plan decided",
 };
 
 /** Front Desk view: registration, contact, stay, routing and reports. No risk or plan. */
@@ -20,12 +21,15 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
   const [route, setRoute] = useState({ doctor: d.attending_id ? String(d.attending_id) : "", coordinator: d.coordinator_id ? String(d.coordinator_id) : "" });
   const [doctors, setDoctors] = useState<StaffOption[]>([]);
   const [coords, setCoords] = useState<StaffOption[]>([]);
+  const [beds, setBeds] = useState<{ automatic: boolean; free_count: number; free: { ward: string; bed: string }[] } | null>(null);
 
   useEffect(() => {
     const q = `department_id=${d.department.id}`;
     api<StaffOption[]>(`/api/staff?role=clinician&${q}`).then(setDoctors).catch(() => {});
     api<StaffOption[]>(`/api/staff?role=coordinator&${q}`).then(setCoords).catch(() => {});
-  }, [d.department.id]);
+    // vacant beds, counting this patient's own bed as available to keep
+    api<typeof beds>(`/api/departments/${d.department.id}/beds?exclude_encounter_id=${d.id}`).then(setBeds).catch(() => {});
+  }, [d.department.id, d.id]);
 
   async function saveStay() {
     try {
@@ -49,7 +53,7 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
   return (
     <>
       <PageHeader title={d.patient.full_name}
-                  subtitle={<>{d.patient.mrn} · {d.encounter_code} · {d.department.name} · {d.patient.sex}, {d.patient.age_band} {d.is_synthetic && <Synthetic />}</>}
+                  subtitle={<>{d.patient.mrn} · {d.encounter_code} · {d.department.name}{d.ward ? ` · ${d.ward}` : ""}{d.bed_number ? ` · Bed ${d.bed_number}` : ""} · {d.patient.sex}, {d.patient.age_band}{d.demographics.aadhaar ? ` · Aadhaar ${d.demographics.aadhaar}` : ""} {d.is_synthetic && <Synthetic />}</>}
                   actions={<div className="row">
                     {d.is_readmission && <span className="badge band-high">30-day readmission</span>}
                     <StatusChip status={d.status} />
@@ -75,8 +79,21 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
         </Section>
         <Section title="Stay and contact">
           <div className="grid-2" style={{ gap: 12 }}>
-            <Field label="Ward"><input value={stay.ward} onChange={(e) => setStay({ ...stay, ward: e.target.value })} /></Field>
-            <Field label="Bed number"><input value={stay.bed_number} onChange={(e) => setStay({ ...stay, bed_number: e.target.value })} /></Field>
+            {beds?.automatic && admitted ? (
+              <Field label="Ward and bed (vacant beds only)" hint={`${beds.free_count} beds free besides this one`}>
+                <select value={stay.bed_number} onChange={(e) => {
+                  const b = beds.free.find((x) => x.bed === e.target.value);
+                  setStay({ ...stay, bed_number: e.target.value, ward: b?.ward ?? stay.ward });
+                }}>
+                  {beds.free.map((b) => <option key={b.bed} value={b.bed}>{b.ward} · Bed {b.bed}{b.bed === d.bed_number ? " (current)" : ""}</option>)}
+                </select>
+              </Field>
+            ) : (
+              <>
+                <Field label="Ward"><input value={stay.ward} disabled={!admitted} onChange={(e) => setStay({ ...stay, ward: e.target.value })} /></Field>
+                <Field label="Bed number"><input value={stay.bed_number} disabled={!admitted} onChange={(e) => setStay({ ...stay, bed_number: e.target.value })} /></Field>
+              </>
+            )}
             <Field label="Phone"><input type="tel" value={stay.phone_e164} onChange={(e) => setStay({ ...stay, phone_e164: e.target.value })} /></Field>
             <Field label="Preferred language">
               <select value={stay.preferred_language} onChange={(e) => setStay({ ...stay, preferred_language: e.target.value })}>

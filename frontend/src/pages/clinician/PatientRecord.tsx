@@ -11,6 +11,7 @@ import type { Driver, EncounterDetail, FrontDeskRecord, Plan } from "../../types
 import { EscalationCard } from "../Escalations";
 import { FrontDeskRecordView } from "../frontdesk/FrontDeskRecord";
 import { DoctorWorkspace } from "./DoctorWorkspace";
+import { DischargeChecklist } from "../../components/checklist";
 
 type Reload = () => void;
 
@@ -53,7 +54,7 @@ export function PatientRecord() {
           <RiskBadge band={d.risk?.band} probability={d.risk?.probability} />
           <StatusChip status={d.readiness} label={d.readiness_label} />
           <StatusChip status={d.status} />
-          {user?.role === "coordinator" && d.status === "DISCHARGED" && <Link className="btn primary small" to={`/care/${d.id}`}>Open care plan</Link>}
+          {user?.role === "coordinator" && (d.status === "DISCHARGED" || d.handover_pending) && <Link className="btn primary small" to={`/care/${d.id}`}>{d.handover_pending ? "Open discharge handover" : "Open care plan"}</Link>}
         </div>} />
       <Tabs tabs={tabs} active={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
       {tab === "discharge" && <DoctorWorkspace d={d} reload={reload} canAct={doctor} />}
@@ -459,12 +460,10 @@ function ModifyDialog({ open, onClose, plan, onDone }: { open: boolean; onClose:
 
 /* ------------------------------------------------------------------ clinical review + readiness */
 function Review({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean; reload: Reload }) {
-  const { user } = useAuth();
   const toast = useToast();
   const [readiness, setReadiness] = useState(d.readiness);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [confirmDischarge, setConfirmDischarge] = useState(false);
   const admitted = d.status === "ADMITTED";
   const needsReason = readiness === "NOT_FIT_FOR_DISCHARGE" || readiness === "DISCHARGE_POSTPONED";
 
@@ -479,26 +478,6 @@ function Review({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean
       setErr(errorText(e));
     }
   }
-  async function setItem(key: string, status: string) {
-    try {
-      await put(`/api/readiness/${d.id}/${key}`, { status });
-      reload();
-    } catch (e) {
-      toast("error", errorText(e));
-    }
-  }
-  async function discharge() {
-    try {
-      await post(`/api/encounters/${d.id}/discharge`);
-      toast("ok", "Patient discharged; approved activities sent to coordinators");
-      setConfirmDischarge(false);
-      reload();
-    } catch (e) {
-      toast("error", errorText(e));
-      setConfirmDischarge(false);
-    }
-  }
-  const canTick = (owner: string) => admitted && (user?.role === "admin" || user?.role === owner || (user?.role === "clinician"));
 
   return (
     <div className="grid-2">
@@ -518,30 +497,14 @@ function Review({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean
             {err && <p className="error-text" role="alert">{err}</p>}
             <div className="row">
               <button className="btn primary" onClick={saveReadiness} disabled={needsReason && !reason.trim()}>Save readiness</button>
-              {d.readiness === "FIT_FOR_DISCHARGE" && <button className="btn" onClick={() => setConfirmDischarge(true)}>Discharge patient</button>}
             </div>
-            <p className="muted" style={{ marginTop: 8 }}>Patients marked not fit or postponed stay in the inpatient workflow: no coordinator follow-up is activated. You can reassess at any time.</p>
+            <p className="muted" style={{ marginTop: 8 }}>Patients marked not fit or postponed stay in the inpatient workflow: no coordinator follow-up is activated. After you approve discharge, the care coordinator completes their checklist and discharges the patient.</p>
           </>
         ) : !admitted ? <p className="muted">Discharged {dateTime(d.discharged_at)}.</p> : <p className="muted">Only clinicians set discharge readiness.</p>}
       </Section>
 
       <Section title="Discharge checklist">
-        <ul className="checklist">
-          {d.readiness_items.map((i) => (
-            <li key={i.item_key}>
-              <StatusChip status={i.status} label={i.status === "DONE" ? "Done" : i.status === "NA" ? "N/A" : "Open"} />
-              <span className="grow">{i.label}<span className="cell-sub">Owner: {i.owner_role}</span></span>
-              {canTick(i.owner_role) && (
-                <span className="item-actions">
-                  {i.status === "DONE" || i.status === "NA"
-                    ? <button className="btn small ghost" onClick={() => setItem(i.item_key, "NOT_STARTED")}>Undo</button>
-                    : <><button className="btn small" onClick={() => setItem(i.item_key, "DONE")}>Mark done</button>
-                      <button className="btn small ghost" onClick={() => setItem(i.item_key, "NA")}>N/A</button></>}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <DischargeChecklist d={d} reload={reload} />
       </Section>
 
       <Section title="Review history">
@@ -556,12 +519,6 @@ function Review({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean
         ) : <p className="muted">No review decisions yet.</p>}
         {d.plan_history.length > 1 && <p className="muted">{d.plan_history.length} plan versions; the latest is shown in the Intervention plan tab.</p>}
       </Section>
-
-      <Dialog title="Discharge patient?" open={confirmDischarge} onClose={() => setConfirmDischarge(false)}
-              footer={<><button className="btn" onClick={() => setConfirmDischarge(false)}>Cancel</button><button className="btn primary" onClick={discharge}>Discharge</button></>}>
-        <p>This marks {d.patient.full_name} as discharged now. {d.plan && ["APPROVED", "MODIFIED"].includes(d.plan.status)
-          ? "Approved activities will be assigned to a coordinator with due dates." : "There is no approved plan, so no follow-up activities will be created."}</p>
-      </Dialog>
     </div>
   );
 }

@@ -329,7 +329,7 @@ function ActivityTab() {
   if (error || !data) return <ErrorBox message={error ?? "Unavailable"} onRetry={reload} />;
   const s = data.summary;
   const label: Record<string, string> = {
-    "encounter.evaluate": "Evaluated for discharge", "plan.translate": "Translated guide", "settings.ai_governance.update": "Changed AI Governance",
+    "encounter.evaluate": "Evaluated for discharge", "plan.translate": "Translated guide", "ai.code_lookup": "AI suggested ICD-9 codes", "settings.ai_governance.update": "Changed AI Governance",
     "settings.bands.update": "Changed risk thresholds", "guideline.upload": "Uploaded guideline", "guideline.update": "Edited guideline", "guideline.delete": "Deleted guideline",
   };
   return (

@@ -36,7 +36,7 @@ def test_worklist_activity_filter_matches_dashboard_patient_counts(login, db):
     from app import clock
     from tests.test_workflow import _discharged_patient
 
-    _discharged_patient(login("clinician"), db, 222)
+    _discharged_patient(login, db, 222)
     clock.advance(30 * 86400)  # everything becomes overdue
     coord = login("coordinator")
     dash = coord.get("/api/dashboard/coordinator").json()

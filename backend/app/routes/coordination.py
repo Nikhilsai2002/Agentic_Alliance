@@ -307,14 +307,38 @@ def assess(esc_id: int, body: AssessIn, db: Session = Depends(get_db),
     return present.escalation_out(db, esc)
 
 
-@router.get("/api/notifications")
-def notifications(db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
-    q = select(Notification).where(or_(
+def _my_notifications(user: User):
+    return select(Notification).where(or_(
         Notification.user_id == user.id,
         (Notification.role == user.role.value) & (
             (Notification.department_id == user.department_id)
-            if user.department_id else Notification.id.is_not(None)))
-    ).order_by(Notification.id.desc()).limit(30)
+            if user.department_id else Notification.id.is_not(None))))
+
+
+@router.post("/api/notifications/{notification_id}/read")
+def mark_read(notification_id: int, db: Session = Depends(get_db),
+              user: User = Depends(require_role(*STAFF))):
+    n = db.scalar(_my_notifications(user).where(Notification.id == notification_id))
+    if not n:
+        raise HTTPException(404, {"code": "not_found", "message": "Notification not found"})
+    n.read_at = n.read_at or clock.now()
+    db.commit()
+    return {"id": n.id, "read": True}
+
+
+@router.post("/api/notifications/read-all")
+def mark_all_read(db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    n = 0
+    for row in db.scalars(_my_notifications(user).where(Notification.read_at.is_(None))):
+        row.read_at = clock.now()
+        n += 1
+    db.commit()
+    return {"marked": n}
+
+
+@router.get("/api/notifications")
+def notifications(db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    q = _my_notifications(user).order_by(Notification.id.desc()).limit(30)
     rows = db.scalars(q).all()
     return {"items": [{"id": n.id, "kind": n.kind, "title": n.title, "ref": n.ref,
                        "created_at": present.iso(n.created_at), "read": n.read_at is not None}

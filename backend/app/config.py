@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'careguard_demo.db').as_posix()}"
     jwt_secret: str = "dev-only-change-me"
     cron_secret: str = "dev-cron-secret"
+    # Key for Aadhaar fingerprints. Set once in production and never change it, or
+    # returning patients will no longer match their earlier records.
+    identity_pepper: str = "dev-identity-pepper"
     cors_origins: str = "http://localhost:5173"
     cookie_secure: bool = False  # true on HTTPS hosts
 
