@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local DBs
+.env
+*.env
+!.env.example
+*.db
+*.sqlite3
+
+# Dataset (train.py downloads it)
+backend/data/
+
+# ML artifacts are small (~4 MB total) and committed so Render can load them.
+# If they grow past ~50 MB, attach them to a GitHub release instead.
+
+# Node
+node_modules/
+frontend/dist/

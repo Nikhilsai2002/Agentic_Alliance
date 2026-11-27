@@ -1,0 +1,248 @@
+{
+  "model_version": "rf-20261127-150t",
+  "trained_at": "2026-11-27T13:57:02.810878+00:00",
+  "git_hash": "unknown (git not installed)",
+  "dataset": "UCI Diabetes 130-US Hospitals 1999-2008 (id 296)",
+  "seed": 42,
+  "params": {
+    "n_estimators": 150,
+    "max_depth": 12,
+    "min_samples_leaf": 30
+  },
+  "features": [
+    "age_mid",
+    "time_in_hospital",
+    "num_lab_procedures",
+    "num_procedures",
+    "num_medications",
+    "number_diagnoses",
+    "number_outpatient",
+    "number_emergency",
+    "number_inpatient",
+    "gender",
+    "admission_type",
+    "admission_source",
+    "primary_diag_group",
+    "glucose_serum",
+    "a1c_result",
+    "med_change",
+    "diabetes_med",
+    "insulin"
+  ],
+  "numeric_features": [
+    "age_mid",
+    "time_in_hospital",
+    "num_lab_procedures",
+    "num_procedures",
+    "num_medications",
+    "number_diagnoses",
+    "number_outpatient",
+    "number_emergency",
+    "number_inpatient"
+  ],
+  "categorical_features": [
+    "gender",
+    "admission_type",
+    "admission_source",
+    "primary_diag_group",
+    "glucose_serum",
+    "a1c_result",
+    "med_change",
+    "diabetes_med",
+    "insulin"
+  ],
+  "raw_columns": [
+    "age",
+    "gender",
+    "admission_type_id",
+    "admission_source_id",
+    "time_in_hospital",
+    "num_lab_procedures",
+    "num_procedures",
+    "num_medications",
+    "number_outpatient",
+    "number_emergency",
+    "number_inpatient",
+    "diag_1",
+    "number_diagnoses",
+    "max_glu_serum",
+    "A1Cresult",
+    "change",
+    "diabetesMed",
+    "insulin"
+  ],
+  "transformed_to_original": [
+    "age_mid",
+    "time_in_hospital",
+    "num_lab_procedures",
+    "num_procedures",
+    "num_medications",
+    "number_diagnoses",
+    "number_outpatient",
+    "number_emergency",
+    "number_inpatient",
+    "gender",
+    "gender",
+    "admission_type",
+    "admission_type",
+    "admission_type",
+    "admission_type",
+    "admission_source",
+    "admission_source",
+    "admission_source",
+    "admission_source",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "primary_diag_group",
+    "glucose_serum",
+    "glucose_serum",
+    "glucose_serum",
+    "glucose_serum",
+    "a1c_result",
+    "a1c_result",
+    "a1c_result",
+    "a1c_result",
+    "med_change",
+    "med_change",
+    "diabetes_med",
+    "diabetes_med",
+    "insulin",
+    "insulin",
+    "insulin",
+    "insulin"
+  ],
+  "base_rate": 0.1137000272937526,
+  "cohort": {
+    "raw_rows": 101766,
+    "removed_death_or_hospice": 2423,
+    "removed_unknown_gender": 3,
+    "cohort_rows": 99340,
+    "cohort_patients": 69987
+  },
+  "splits": {
+    "train": 69613,
+    "calibration": 14779,
+    "test": 14948
+  },
+  "calibration_method": "sigmoid",
+  "bands": {
+    "mode": "percentile",
+    "high_top_fraction": 0.1,
+    "medium_next_fraction": 0.2,
+    "high_cutoff": 0.18144450770230064,
+    "medium_cutoff": 0.11979090351670187,
+    "fixed_alternative": {
+      "high_cutoff": 0.7,
+      "medium_cutoff": 0.4
+    }
+  },
+  "metrics": {
+    "test_rows": 14948,
+    "test_base_rate": 0.12028364998662028,
+    "logistic_regression": {
+      "roc_auc": 0.6436239251893738,
+      "pr_auc": 0.21740846047886192,
+      "top_10pct": {
+        "flag_fraction": 0.1,
+        "cutoff_probability": 0.16526656780464796,
+        "tp": 384,
+        "fp": 1111,
+        "fn": 1414,
+        "tn": 12039,
+        "precision": 0.2568561872909699,
+        "recall": 0.2135706340378198,
+        "flagged_per_readmission_found": 3.8932291666666665
+      }
+    },
+    "random_forest": {
+      "roc_auc": 0.6468202946239379,
+      "pr_auc": 0.2196484357406602,
+      "brier_uncalibrated": 0.10221655054082776,
+      "brier_sigmoid": 0.10198192402343674,
+      "brier_isotonic": 0.10204396802998739,
+      "top_10pct": {
+        "flag_fraction": 0.1,
+        "cutoff_probability": 0.18147568499510763,
+        "tp": 382,
+        "fp": 1113,
+        "fn": 1416,
+        "tn": 12037,
+        "precision": 0.2555183946488294,
+        "recall": 0.21245828698553948,
+        "flagged_per_readmission_found": 3.913612565445026
+      },
+      "calibration_curve": [
+        {
+          "bin": 0,
+          "n": 1495,
+          "mean_predicted": 0.04722948132921512,
+          "observed_rate": 0.04080267558528428
+        },
+        {
+          "bin": 1,
+          "n": 1495,
+          "mean_predicted": 0.06303938829463204,
+          "observed_rate": 0.07558528428093646
+        },
+        {
+          "bin": 2,
+          "n": 1495,
+          "mean_predicted": 0.073891074203939,
+          "observed_rate": 0.08361204013377926
+        },
+        {
+          "bin": 3,
+          "n": 1494,
+          "mean_predicted": 0.08429480289887926,
+          "observed_rate": 0.10240963855421686
+        },
+        {
+          "bin": 4,
+          "n": 1495,
+          "mean_predicted": 0.0937809705358713,
+          "observed_rate": 0.08762541806020067
+        },
+        {
+          "bin": 5,
+          "n": 1495,
+          "mean_predicted": 0.10314417741127231,
+          "observed_rate": 0.11103678929765887
+        },
+        {
+          "bin": 6,
+          "n": 1494,
+          "mean_predicted": 0.11371383727451433,
+          "observed_rate": 0.1318607764390897
+        },
+        {
+          "bin": 7,
+          "n": 1495,
+          "mean_predicted": 0.1275284187671772,
+          "observed_rate": 0.14247491638795987
+        },
+        {
+          "bin": 8,
+          "n": 1495,
+          "mean_predicted": 0.15645579510900953,
+          "observed_rate": 0.17190635451505018
+        },
+        {
+          "bin": 9,
+          "n": 1495,
+          "mean_predicted": 0.2351374785004208,
+          "observed_rate": 0.2555183946488294
+        }
+      ],
+      "max_calibrated_probability": 0.47424720882029264,
+      "share_above_0_40": 0.0018062617072518064,
+      "share_above_0_70": 0.0
+    }
+  },
+  "label": "Offline test metrics on UCI historical data, not live performance."
+}

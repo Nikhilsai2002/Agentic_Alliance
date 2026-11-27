@@ -1,0 +1,45 @@
+/* Design tokens (spec §11.1). Contrast values are approximate; confirm with a checker. */
+:root {
+  --paper: #f7f4ee;
+  --ink: #1b2a2f;
+  --teal: #0f5c5e;
+  --red: #b3261e;
+  --amber-fill: #f2b84b;
+  --amber-text: #8a5300;
+  --green: #2e7d4f;
+  --synthetic-bg: #e7e1d3;
+  --line: #d9d2c3;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --radius: 6px;
+  --font-ui: "IBM Plex Sans", system-ui, sans-serif;
+  --font-num: "Source Serif 4", Georgia, serif;
+  --font-hi: "Noto Sans Devanagari", "IBM Plex Sans", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; }
+body { background: var(--paper); color: var(--ink); font-family: var(--font-ui); line-height: 1.45; }
+:lang(hi) { font-family: var(--font-hi); }
+h1, h2, h3 { font-family: var(--font-num); font-weight: 600; margin: 0 0 var(--s3); }
+a { color: var(--teal); }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; }
+.topbar { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s5); border-bottom: 1px solid var(--line); }
+.brand { font-family: var(--font-num); font-size: 1.25rem; font-weight: 600; color: var(--teal); }
+.main { flex: 1; padding: var(--s5); max-width: 1200px; width: 100%; margin: 0 auto; }
+.footer { padding: var(--s3) var(--s5); border-top: 1px solid var(--line); font-size: 0.85rem; }
+
+.card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s4); }
+.kv dt { font-weight: 600; }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.badge-synthetic { display: inline-block; padding: 0 var(--s2); border: 1px dashed var(--ink); background: var(--synthetic-bg); border-radius: var(--radius); font-size: 0.8rem; }
+.banner-simtime { background: var(--amber-fill); color: var(--ink); padding: var(--s2) var(--s5); font-weight: 600; text-align: center; }
+.waking { padding: var(--s4); border: 1px solid var(--line); background: #fff; border-radius: var(--radius); }
+.error-text { color: var(--red); }

@@ -1,0 +1,478 @@
+"""SQLAlchemy models: PRD core tables + Tier-1 tables from spec §9.3.
+
+Conventions
+- All timestamps are UTC, timezone-aware (UTCDateTime) and default to clock.now().
+- Spec arrays (purposes[], symptoms[] ...) are JSON so models run on SQLite and Postgres.
+- Every patient/encounter row carries `is_synthetic` (F02).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import enum
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    TypeDecorator,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app import clock
+from app.db import Base
+
+
+class UTCDateTime(TypeDecorator):
+    """Stores UTC; always returns timezone-aware UTC (SQLite drops tzinfo)."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime; use app.clock.now()")
+        return value.astimezone(dt.UTC)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
+
+
+def _now() -> dt.datetime:
+    return clock.now()
+
+
+def _enum(e: type[enum.Enum]) -> Enum:
+    return Enum(e, native_enum=False, length=40, validate_strings=True)
+
+
+# ------------------------------------------------------------------ enums
+class Role(enum.StrEnum):
+    ADMIN = "admin"
+    CLINICIAN = "clinician"
+    COORDINATOR = "coordinator"
+    LEADER = "leader"
+
+
+class Readiness(enum.StrEnum):
+    NOT_ASSESSED = "NOT_ASSESSED"
+    FIT_FOR_DISCHARGE = "FIT_FOR_DISCHARGE"
+    FIT_WITH_CONDITIONS = "FIT_WITH_CONDITIONS"
+    NOT_FIT_FOR_DISCHARGE = "NOT_FIT_FOR_DISCHARGE"
+
+
+class EncounterStatus(enum.StrEnum):
+    ADMITTED = "ADMITTED"
+    DISCHARGED = "DISCHARGED"
+
+
+class ReviewStatus(enum.StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    MODIFIED = "MODIFIED"
+
+
+class MessageStatus(enum.StrEnum):
+    PENDING = "PENDING"
+    SENDING = "SENDING"
+    SENT = "SENT"
+    DELIVERED = "DELIVERED"
+    READ = "READ"
+    FAILED = "FAILED"
+    CANCELLED_CONSENT = "CANCELLED_CONSENT"
+    CANCELLED_OTHER = "CANCELLED_OTHER"
+
+
+class TriageColour(enum.StrEnum):
+    GREEN = "GREEN"
+    AMBER = "AMBER"
+    RED = "RED"
+
+
+class EscalationStatus(enum.StrEnum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    ASSESSED = "ASSESSED"
+    RESOLVED = "RESOLVED"
+    TIMED_OUT = "TIMED_OUT"
+
+
+class ItemStatus(enum.StrEnum):
+    NOT_STARTED = "NOT_STARTED"
+    DONE = "DONE"
+    NA = "NA"
+    BLOCKED = "BLOCKED"
+
+
+class TaskStatus(enum.StrEnum):
+    OPEN = "OPEN"
+    DONE = "DONE"
+    SKIPPED = "SKIPPED"
+    CANCELLED = "CANCELLED"
+
+
+class OutcomeStatus(enum.StrEnum):
+    UNKNOWN = "UNKNOWN"
+    READMITTED_30D = "READMITTED_30D"
+    NOT_READMITTED_30D = "NOT_READMITTED_30D"
+
+
+# ------------------------------------------------------------------ PRD core
+class Department(Base):
+    __tablename__ = "departments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[Role] = mapped_column(_enum(Role))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    is_senior: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    department: Mapped[Department | None] = relationship()
+
+
+class Patient(Base):
+    __tablename__ = "patients"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mrn: Mapped[str] = mapped_column(String(40), unique=True, index=True)  # e.g. P1024
+    full_name: Mapped[str] = mapped_column(String(120))
+    sex: Mapped[str | None] = mapped_column(String(20))
+    age_band: Mapped[str | None] = mapped_column(String(20))
+    phone_e164: Mapped[str | None] = mapped_column(String(20))
+    preferred_language: Mapped[str] = mapped_column(String(8), default="en")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    encounters: Mapped[list[Encounter]] = relationship(back_populates="patient")
+
+
+class Encounter(Base):
+    """One admission. Raw UCI-style clinical inputs live here so scoring uses one path."""
+
+    __tablename__ = "encounters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
+    source_encounter_ref: Mapped[str | None] = mapped_column(String(40))
+    status: Mapped[EncounterStatus] = mapped_column(
+        _enum(EncounterStatus), default=EncounterStatus.ADMITTED)
+    readiness: Mapped[Readiness] = mapped_column(_enum(Readiness), default=Readiness.NOT_ASSESSED)
+    readiness_reason: Mapped[str | None] = mapped_column(Text)
+    admitted_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    discharged_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    # Raw model inputs (spec §7.2); None = not yet known at this stage
+    age: Mapped[str | None] = mapped_column(String(20))
+    gender: Mapped[str | None] = mapped_column(String(20))
+    admission_type_id: Mapped[int | None] = mapped_column(Integer)
+    admission_source_id: Mapped[int | None] = mapped_column(Integer)
+    time_in_hospital: Mapped[int | None] = mapped_column(Integer)
+    num_lab_procedures: Mapped[int | None] = mapped_column(Integer)
+    num_procedures: Mapped[int | None] = mapped_column(Integer)
+    num_medications: Mapped[int | None] = mapped_column(Integer)
+    number_outpatient: Mapped[int | None] = mapped_column(Integer)
+    number_emergency: Mapped[int | None] = mapped_column(Integer)
+    number_inpatient: Mapped[int | None] = mapped_column(Integer)
+    diag_1: Mapped[str | None] = mapped_column(String(10))
+    diag_2: Mapped[str | None] = mapped_column(String(10))
+    diag_3: Mapped[str | None] = mapped_column(String(10))
+    number_diagnoses: Mapped[int | None] = mapped_column(Integer)
+    max_glu_serum: Mapped[str | None] = mapped_column(String(10))
+    A1Cresult: Mapped[str | None] = mapped_column(String(10))
+    change: Mapped[str | None] = mapped_column(String(4))
+    diabetesMed: Mapped[str | None] = mapped_column(String(4))
+    insulin: Mapped[str | None] = mapped_column(String(10))
+    medications_json: Mapped[dict | None] = mapped_column(JSON)  # 23 UCI med columns (U05)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    patient: Mapped[Patient] = relationship(back_populates="encounters")
+    department: Mapped[Department] = relationship()
+
+
+class RiskPrediction(Base):
+    __tablename__ = "risk_predictions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    prediction_stage: Mapped[str] = mapped_column(String(30), default="PRE_DISCHARGE")
+    probability: Mapped[float] = mapped_column(Float)
+    raw_score: Mapped[float] = mapped_column(Float)
+    times_baseline: Mapped[float] = mapped_column(Float)
+    band: Mapped[str] = mapped_column(String(10))
+    model_version: Mapped[str] = mapped_column(String(40))
+    explainer: Mapped[str | None] = mapped_column(String(10))
+    drivers_json: Mapped[list | None] = mapped_column(JSON)
+    confidence_json: Mapped[dict | None] = mapped_column(JSON)
+    medication_flags_json: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class CarePlan(Base):
+    __tablename__ = "care_plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    actions_json: Mapped[list] = mapped_column(JSON)  # [{key, text, source:{driver|rule}}]
+    status: Mapped[ReviewStatus] = mapped_column(_enum(ReviewStatus), default=ReviewStatus.PENDING)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class ClinicalReview(Base):
+    __tablename__ = "clinical_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("care_plans.id"))
+    status: Mapped[ReviewStatus] = mapped_column(_enum(ReviewStatus), default=ReviewStatus.PENDING)
+    reason_code: Mapped[str | None] = mapped_column(String(40))
+    comment: Mapped[str | None] = mapped_column(Text)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    brief_opened_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class FollowUpRecord(Base):
+    __tablename__ = "follow_up_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    outcome: Mapped[str] = mapped_column(String(40))
+    fields_json: Mapped[dict | None] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class Outcome(Base):
+    __tablename__ = "outcomes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), unique=True)
+    status: Mapped[OutcomeStatus] = mapped_column(
+        _enum(OutcomeStatus), default=OutcomeStatus.UNKNOWN)
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AuditLog(Base):
+    """Hash-chained (U11): hash = SHA-256(prev_hash + canonical_json(event))."""
+
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    actor_role: Mapped[str | None] = mapped_column(String(20))
+    action: Mapped[str] = mapped_column(String(60), index=True)
+    entity: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[str | None] = mapped_column(String(40))
+    data_json: Mapped[dict | None] = mapped_column(JSON)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+# ------------------------------------------------------------------ Tier-1 additions (§9.3)
+class Consent(Base):
+    __tablename__ = "consents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    language: Mapped[str] = mapped_column(String(8), default="en")
+    purposes: Mapped[list] = mapped_column(JSON)  # reminders, checkins, medicine_image
+    caregiver_contact_id: Mapped[int | None] = mapped_column(Integer)
+    # signed_form | verbal_witnessed | patient_initiated
+    method: Mapped[str] = mapped_column(String(30))
+    granted_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    granted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class MessageTemplate(Base):
+    __tablename__ = "message_templates"
+    __table_args__ = (UniqueConstraint("key", "language"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(40))
+    language: Mapped[str] = mapped_column(String(8))
+    category: Mapped[str] = mapped_column(String(20), default="utility")
+    body: Mapped[str] = mapped_column(Text)
+    buttons_json: Mapped[list | None] = mapped_column(JSON)
+    reviewed_by: Mapped[str | None] = mapped_column(String(120))
+    reviewed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class ScheduledMessage(Base):
+    __tablename__ = "scheduled_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    template_key: Mapped[str] = mapped_column(String(40))
+    language: Mapped[str] = mapped_column(String(8))
+    params_json: Mapped[dict | None] = mapped_column(JSON)
+    send_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, index=True)
+    status: Mapped[MessageStatus] = mapped_column(
+        _enum(MessageStatus), default=MessageStatus.PENDING, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), index=True)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class MessageEvent(Base):
+    __tablename__ = "message_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_message_id: Mapped[str] = mapped_column(String(120), unique=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    direction: Mapped[str] = mapped_column(String(10))  # inbound | outbound | status
+    type: Mapped[str] = mapped_column(String(30))
+    patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients.id"), index=True)
+    encounter_id: Mapped[int | None] = mapped_column(ForeignKey("encounters.id"), index=True)
+    body: Mapped[str | None] = mapped_column(Text)
+    payload_json: Mapped[dict | None] = mapped_column(JSON)
+    status: Mapped[str | None] = mapped_column(String(20))
+    received_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class TriageRuleSet(Base):
+    __tablename__ = "triage_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[str] = mapped_column(String(20), unique=True)
+    rule_json: Mapped[dict] = mapped_column(JSON)
+    approved_by: Mapped[str | None] = mapped_column(String(120))
+    approved_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+
+
+class CheckIn(Base):
+    __tablename__ = "checkins"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    outbound_message_id: Mapped[int | None] = mapped_column(ForeignKey("scheduled_messages.id"))
+    inbound_event_id: Mapped[int | None] = mapped_column(ForeignKey("message_events.id"))
+    answer: Mapped[str | None] = mapped_column(String(20))  # BETTER | SAME | WORSE | TEXT
+    symptoms: Mapped[list | None] = mapped_column(JSON)
+    colour: Mapped[TriageColour | None] = mapped_column(_enum(TriageColour))
+    rule_version: Mapped[str | None] = mapped_column(String(20))
+    stage: Mapped[str] = mapped_column(String(20), default="AWAIT_ANSWER")
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class Escalation(Base):
+    __tablename__ = "escalations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    source: Mapped[str] = mapped_column(String(30))  # checkin | coordinator | system
+    source_ref: Mapped[str | None] = mapped_column(String(40))
+    severity: Mapped[TriageColour] = mapped_column(_enum(TriageColour))
+    status: Mapped[EscalationStatus] = mapped_column(
+        _enum(EscalationStatus), default=EscalationStatus.OPEN, index=True)
+    opened_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    ack_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    ack_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sla_ack_minutes: Mapped[int] = mapped_column(Integer)
+    level: Mapped[int] = mapped_column(Integer, default=1)
+    assessment_json: Mapped[dict | None] = mapped_column(JSON)
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[str | None] = mapped_column(String(20))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    ref: Mapped[str | None] = mapped_column(String(60))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    read_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class ReadinessItem(Base):
+    __tablename__ = "readiness_items"
+    __table_args__ = (UniqueConstraint("encounter_id", "item_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    item_key: Mapped[str] = mapped_column(String(40))
+    mandatory: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[ItemStatus] = mapped_column(_enum(ItemStatus), default=ItemStatus.NOT_STARTED)
+    owner_role: Mapped[str] = mapped_column(String(20))
+    done_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    done_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(Text)
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    type: Mapped[str] = mapped_column(String(40))  # call, medicine_support, phone_follow_up ...
+    title: Mapped[str] = mapped_column(String(200))
+    due_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, index=True)
+    minutes: Mapped[int] = mapped_column(Integer, default=10)
+    priority_points: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[TaskStatus] = mapped_column(
+        _enum(TaskStatus), default=TaskStatus.OPEN, index=True)
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    source_ref: Mapped[str | None] = mapped_column(String(60))
+    skip_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class Touchpoint(Base):
+    __tablename__ = "touchpoints"
+    __table_args__ = (UniqueConstraint("encounter_id", "day_offset", "kind"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    day_offset: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20))  # checkin | call
+    status: Mapped[str] = mapped_column(String(20), default="PLANNED")
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    starts_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    location: Mapped[str | None] = mapped_column(String(120))
+    # BOOKED | COMPLETED | MISSED | CANCELLED
+    status: Mapped[str] = mapped_column(String(20), default="BOOKED")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SimClock(Base):
+    __tablename__ = "sim_clock"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offset_seconds: Mapped[float] = mapped_column(Float, default=0)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class AppSetting(Base):
+    """Key-value settings, e.g. saved band thresholds (U07) and plan weights (U25)."""
+
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value_json: Mapped[dict] = mapped_column(JSON)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)

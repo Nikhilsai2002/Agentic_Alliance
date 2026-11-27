@@ -1,0 +1,29 @@
+# Render Blueprint — New + > Blueprint > pick this repo (spec §10.3 step 4)
+services:
+  - type: web
+    name: careguard-api
+    runtime: python
+    plan: free
+    region: singapore          # same region as the Neon database (ap-southeast-1)
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABASE_URL       # Neon pooled connection string (secret, set in dashboard)
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CRON_SECRET        # same value goes into the external cron + GitHub secret
+        sync: false
+      - key: CORS_ORIGINS       # Vercel production URL
+        sync: false
+      - key: DEMO_MODE
+        value: "true"
+      - key: CHANNEL_MODE
+        value: simulator
+      - key: EXPLAINER
+        value: path

@@ -1,0 +1,62 @@
+"""Application settings. Secrets come only from environment variables (spec §10.4)."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+
+    # Core
+    database_url: str = f"sqlite:///{(BACKEND_DIR / 'careguard_demo.db').as_posix()}"
+    jwt_secret: str = "dev-only-change-me"
+    cron_secret: str = "dev-cron-secret"
+    cors_origins: str = "http://localhost:5173"
+
+    # Behaviour
+    demo_mode: bool = True
+    channel_mode: str = "simulator"  # simulator | whatsapp_cloud | wa_me | telegram
+    explainer: str = "path"  # path | shap
+    band_mode: str = "percentile"  # percentile | fixed (PRD 0.70 / 0.40)
+
+    # Messaging
+    whatsapp_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_api_version: str = ""
+    telegram_bot_token: str = ""
+    emergency_number: str = "112"
+    emergency_text_en: str = (
+        "If you have chest pain, severe breathlessness, fainting or confusion, "
+        "call 112 now or go to the nearest emergency department. "
+        "[Placeholder: configure to hospital-approved text]"
+    )
+    emergency_text_hi: str = (
+        "अगर सीने में दर्द, बहुत ज़्यादा साँस फूलना, बेहोशी या उलझन हो, तो अभी 112 पर कॉल करें "
+        "या नज़दीकी आपातकालीन विभाग जाएँ। [प्लेसहोल्डर: अस्पताल द्वारा स्वीकृत पाठ सेट करें]"
+    )
+    passport_base_url: str = "http://localhost:5173/p"
+    require_reviewed_translations: bool = False
+
+    # Optional LLM (never in the safety path)
+    llm_provider: str = ""
+    llm_api_key: str = ""
+
+    # Seed passwords (demo only)
+    seed_admin_password: str = ""
+    seed_clinician_password: str = ""
+    seed_coordinator_password: str = ""
+    seed_leader_password: str = ""
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

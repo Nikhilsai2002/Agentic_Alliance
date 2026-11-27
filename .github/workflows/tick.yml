@@ -1,0 +1,10 @@
+# Backup trigger only; GitHub may delay or drop scheduled runs (spec §10.5).
+name: tick
+on:
+  schedule: [{ cron: "*/10 * * * *" }]
+  workflow_dispatch: {}
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -m 90 -X POST -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" "${{ secrets.API_URL }}/api/cron/tick"
