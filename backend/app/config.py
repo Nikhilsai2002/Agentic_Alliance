@@ -43,8 +43,12 @@ class Settings(BaseSettings):
     passport_base_url: str = "http://localhost:5173/p"
     require_reviewed_translations: bool = False
 
-    # Email (account credentials). EMAIL_MODE: smtp | console | memory (tests) | disabled
-    email_mode: str = "console"
+    # Email (account credentials). Hybrid:
+    #   smtp   - email sign-in details (localhost: Gmail SMTP from defineservice3@gmail.com)
+    #   manual - no email; the admin gives the temporary password (deployed: Render free blocks
+    #            SMTP ports 465/587)
+    #   console / memory - development and tests only
+    email_mode: str = "manual"
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_user: str = ""

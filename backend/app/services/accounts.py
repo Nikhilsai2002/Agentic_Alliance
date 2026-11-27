@@ -112,30 +112,54 @@ def _credentials_email(user: User, temp: str, expires: dt.datetime, resent: bool
     return subject, text, html_body
 
 
-def issue_credentials(db: Session, user: User, resent: bool = False) -> dict:
-    """Give the user a new temporary password, email it, and record delivery.
+def email_delivery() -> str:
+    """'email' when sign-in details are emailed, else 'manual' (admin hands them over)."""
+    return "manual" if get_settings().email_mode.lower() == "manual" else "email"
 
-    Returns {"email_status", "email_error", "temporary_password"}; the temporary
-    password is included only when delivery failed, so an admin can pass it on once.
+
+def issue_credentials(db: Session, user: User, resent: bool = False,
+                      temp: str | None = None) -> dict:
+    """Give the user a temporary password and deliver it.
+
+    Email mode: the password is emailed and NOT returned (the admin never sees it),
+    unless delivery fails. Manual mode: nothing is sent; the password (typed by the
+    admin, or generated) is returned once so the admin can hand it over.
     """
     s = get_settings()
-    temp = temporary_password()
+    temp = temp or temporary_password()
     expires = clock.real_now() + dt.timedelta(hours=s.temp_password_hours)
     user.password_hash = hash_password(temp)
     user.must_change_password = True
     user.temp_password_expires_at = expires
     db.flush()
+    if email_delivery() == "manual":
+        return {"delivery": "manual", "email_status": "MANUAL", "email_error": None,
+                "temporary_password": temp,
+                "temporary_password_expires_at": expires.isoformat()}
     subject, text, html_body = _credentials_email(user, temp, expires, resent)
     result = mailer.send(user.email, subject, text, html_body)
     db.add(EmailLog(user_id=user.id, to_addr=user.email, subject=subject,
                     kind="credentials_resent" if resent else "account_created",
                     status=result.status, error=result.error))
     return {
+        "delivery": "email",
         "email_status": result.status,
         "email_error": result.error,
         "temporary_password": None if result.ok and result.status == "SENT" else temp,
         "temporary_password_expires_at": expires.isoformat(),
     }
+
+
+def temp_password_problems(temp: str, username: str) -> list[str]:
+    """Rules for a temporary password typed by the admin (manual mode)."""
+    problems = []
+    if len(temp) < 10:
+        problems.append("at least 10 characters")
+    if not re.search(r"[A-Za-z]", temp) or not re.search(r"\d", temp):
+        problems.append("at least one letter and one number")
+    if username and username.lower() in temp.lower():
+        problems.append("must not contain the username")
+    return problems
 
 
 def temp_password_expired(user: User) -> bool:

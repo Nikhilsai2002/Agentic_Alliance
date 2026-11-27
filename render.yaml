@@ -25,10 +25,10 @@ services:
         value: "true"
       - key: APP_BASE_URL       # Vercel production URL (used in welcome emails)
         sync: false
-      # Free Render blocks SMTP ports 465/587; keep "console" (admin sees the temporary
-      # password once) until an HTTPS email provider or a paid instance is used.
+      # Hybrid email: localhost sends via Gmail SMTP; the deployed site is "manual" because
+      # free Render blocks SMTP ports 465/587 - the admin hands over the temporary password.
       - key: EMAIL_MODE
-        value: console
+        value: manual
       - key: DEMO_MODE
         value: "true"
       - key: CHANNEL_MODE

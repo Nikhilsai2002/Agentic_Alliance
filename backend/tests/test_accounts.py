@@ -154,6 +154,47 @@ def test_resend_issues_a_new_temporary_password(login, client):
         f"/api/users/{body['id']}/resend-credentials").status_code == 403
 
 
+@pytest.fixture
+def manual_mode(monkeypatch):
+    """Deployed-site behaviour: no email, the admin hands over the temporary password."""
+    monkeypatch.setattr(get_settings(), "email_mode", "manual")
+
+
+def test_manual_mode_admin_types_temporary_password(login, client, manual_mode):
+    before = len(mailer.OUTBOX)
+    admin = login("admin")
+    r = admin.post("/api/users", json={
+        "email": "manual.one@example.org", "first_name": "Manual", "last_name": "One",
+        "role": "leader", "temporary_password": "Welcome-2026x"})
+    assert r.status_code == 201, r.text
+    cred = r.json()["credentials"]
+    assert cred["delivery"] == "manual" and cred["temporary_password"] == "Welcome-2026x"
+    assert len(mailer.OUTBOX) == before  # nothing emailed
+    login_r = client.post("/api/auth/login",
+                          json={"username": r.json()["username"], "password": "Welcome-2026x"})
+    assert login_r.json()["user"]["must_change_password"] is True  # still forced to change
+
+
+def test_manual_mode_generates_when_left_blank_and_rejects_weak(login, manual_mode):
+    admin = login("admin")
+    r = admin.post("/api/users", json={"email": "manual.two@example.org", "first_name": "Manual",
+                                       "last_name": "Two", "role": "clinician"})
+    temp = r.json()["credentials"]["temporary_password"]
+    assert temp and len(temp) == 12
+    weak = admin.post("/api/users", json={"email": "manual.three@example.org",
+                                          "first_name": "Manual", "last_name": "Three",
+                                          "role": "clinician", "temporary_password": "abc"})
+    assert weak.status_code == 422
+    assert weak.json()["error"]["code"] == "weak_temporary_password"
+    reset = admin.post(f"/api/users/{r.json()['id']}/resend-credentials",
+                       json={"temporary_password": "Fresh-start-77"})
+    assert reset.json()["credentials"]["temporary_password"] == "Fresh-start-77"
+
+
+def test_health_reports_email_delivery(client, manual_mode):
+    assert client.get("/api/health").json()["email_delivery"] == "manual"
+
+
 def test_admin_can_deactivate_seeded_user_without_last_name(login, db):
     anita = db.scalar(select(User).where(User.username == "coordanita"))
     r = login("admin").put(f"/api/users/{anita.id}", json={

@@ -132,6 +132,23 @@ class UserCreate(BaseModel):
     last_name: str = Field(min_length=1, max_length=60)
     role: Role
     department_id: int | None = None
+    # Manual delivery (deployed site): the admin may type the temporary password;
+    # leave empty to generate one.
+    temporary_password: str | None = Field(None, max_length=128)
+
+
+class ResendIn(BaseModel):
+    temporary_password: str | None = Field(None, max_length=128)
+
+
+def _check_temp(temp: str | None, username: str) -> str | None:
+    temp = (temp or "").strip() or None
+    if temp:
+        problems = accounts.temp_password_problems(temp, username)
+        if problems:
+            raise HTTPException(422, {"code": "weak_temporary_password",
+                                      "message": "Temporary password: " + "; ".join(problems)})
+    return temp
 
 
 class UserUpdate(BaseModel):
@@ -179,14 +196,15 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), admin: User = D
         raise HTTPException(409, {"code": "duplicate", "message": "Email already registered"})
     _check_dept(db, body.department_id)
     first, last, full = _names(body.first_name, body.last_name)
+    username = accounts.unique_username(db, first, last)
+    temp = _check_temp(body.temporary_password, username)
     u = User(email=email, first_name=first, last_name=last, full_name=full, role=body.role,
-             department_id=body.department_id,
-             username=accounts.unique_username(db, first, last),
+             department_id=body.department_id, username=username,
              password_hash="!")  # replaced by issue_credentials below
     db.add(u)
     db.flush()
     db.refresh(u)
-    delivery = accounts.issue_credentials(db, u)
+    delivery = accounts.issue_credentials(db, u, temp=temp)
     audit_chain.record(db, admin, "user.create", "user", u.id, {
         "email": email, "username": u.username, "role": body.role.value,
         "department_id": body.department_id, "email_status": delivery["email_status"]})
@@ -195,15 +213,18 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), admin: User = D
 
 
 @router.post("/api/users/{user_id}/resend-credentials")
-def resend_credentials(user_id: int, db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
-    """New temporary password + email. The user must set a new password at next sign-in."""
+def resend_credentials(user_id: int, body: ResendIn | None = None,
+                       db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
+    """New temporary password (emailed, or handed over in manual mode).
+    The user must set a new password at next sign-in."""
     u = db.get(User, user_id)
     if not u:
         raise HTTPException(404, {"code": "not_found", "message": "User not found"})
     if u.id == admin.id:
         raise HTTPException(422, {"code": "self_reset",
                                   "message": "Use Change password for your own account"})
-    delivery = accounts.issue_credentials(db, u, resent=True)
+    temp = _check_temp(body.temporary_password if body else None, u.username)
+    delivery = accounts.issue_credentials(db, u, resent=True, temp=temp)
     audit_chain.record(db, admin, "user.credentials_resent", "user", u.id,
                        {"email_status": delivery["email_status"]})
     db.commit()

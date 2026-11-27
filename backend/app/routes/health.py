@@ -44,6 +44,8 @@ def health():
         "model_version": _model_version(),
         "explainer": s.explainer,
         "channel_mode": s.channel_mode,
+        # "email": sign-in details are emailed (localhost); "manual": admin hands them over
+        "email_delivery": "manual" if s.email_mode.lower() == "manual" else "email",
         "demo_mode": s.demo_mode,
         "database": {"status": db_status, "dialect": engine.dialect.name},
         "memory_rss_mb": _rss_mb(),

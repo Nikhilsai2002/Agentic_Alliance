@@ -81,6 +81,8 @@ export interface Health {
   model_version: string | null;
   explainer: string;
   channel_mode: string;
+  /** "email": sign-in details are emailed (localhost); "manual": admin hands them over (deployed). */
+  email_delivery: "email" | "manual";
   demo_mode: boolean;
   database: { status: string; dialect: string };
   memory_rss_mb: number;
