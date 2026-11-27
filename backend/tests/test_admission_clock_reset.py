@@ -1,4 +1,4 @@
-"""New admission from the UI, Time Machine, and reset-to-four-roles."""
+"""Front Desk admission + 30-day readmission intake, Time Machine, reset-to-five-roles."""
 import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
@@ -6,17 +6,23 @@ from sqlalchemy.orm import Session
 from app import clock
 from app.db import Base
 from app.ml import paths
-from app.models import Department, Encounter, Patient, User
+from app.models import Department, Encounter, Notification, Outcome, Patient, User
 from app.seed import DEMO_DEFAULT_PASSWORD, seed_reference
 
 pytestmark = pytest.mark.skipif(not paths.MODEL_PATH.exists(), reason="model not trained")
+
+
+def doctor_id(db, username="drrao"):
+    return db.scalar(select(User).where(User.username == username)).id
 
 
 def admission(db, **over):
     dept = db.scalar(select(Department).where(Department.name == "Cardiology"))
     body = {
         "full_name": "Test Admission", "gender": "Female", "age": "[70-80)",
-        "department_id": dept.id, "admission_type_id": 1, "admission_source_id": 7,
+        "department_id": dept.id, "ward": "Ward 3", "bed_number": "12",
+        "attending_clinician_id": doctor_id(db),
+        "admission_type_id": 1, "admission_source_id": 7,
         "time_in_hospital": 6, "num_lab_procedures": 55, "num_procedures": 1,
         "num_medications": 18, "number_diagnoses": 9, "number_outpatient": 0,
         "number_emergency": 1, "number_inpatient": 3, "diag_1": "428", "A1Cresult": ">8",
@@ -26,43 +32,59 @@ def admission(db, **over):
     return body
 
 
-def test_new_admission_is_scored_and_gets_generated_mrn(login, db):
-    c = login("clinician")
-    r = c.post("/api/encounters", json=admission(db))
+def test_front_desk_admission_assigns_doctor_and_is_not_scored(login, db):
+    fd = login("frontdesk")
+    r = fd.post("/api/encounters", json=admission(db))
     assert r.status_code == 201, r.text
     e = r.json()
     assert e["patient"]["mrn"].startswith("P") and e["encounter_code"].startswith("ENC")
-    assert e["status"] == "ADMITTED" and e["scored"] is True and e["risk"]["band"]
-    detail = c.get(f"/api/encounters/{e['id']}").json()
-    assert detail["prediction"]["probability"] == e["risk"]["probability"]
+    assert e["status"] == "ADMITTED" and e["risk"] is None  # doctor evaluates later
+    assert e["ward"] == "Ward 3" and e["attending"] and e["doctor_status"] == "AWAITING_EVALUATION"
+    assert db.scalar(select(Notification).where(Notification.ref == f"encounter:{e['id']}"))
+    # Front Desk never sees risk, even after a doctor evaluates
+    login("clinician").post(f"/api/encounters/{e['id']}/evaluate")
+    assert fd.get(f"/api/encounters/{e['id']}").json()["risk"] is None
+    assert "prediction" not in fd.get(f"/api/encounters/{e['id']}").json()
 
 
-def test_existing_mrn_is_a_readmission_and_double_admission_is_blocked(login, db):
-    c = login("admin")
-    first = c.post("/api/encounters", json=admission(db, mrn="P7001")).json()
+def test_readmission_within_30_days_closes_loop(login, db):
+    fd = login("frontdesk")
+    first = fd.post("/api/encounters", json=admission(db, mrn="P7001", number_inpatient=2)).json()
     assert first["readmission"] is False
-    dup = c.post("/api/encounters", json=admission(db, mrn="P7001"))
-    assert dup.status_code == 409  # still admitted
-    enc = db.get(Encounter, first["id"])
-    c.put(f"/api/encounters/{enc.id}/discharge-readiness",
-          json={"readiness": "FIT_FOR_DISCHARGE", "reason": "test"})
-    assert c.post(f"/api/encounters/{enc.id}/discharge").status_code == 200
-    again = c.post("/api/encounters", json=admission(db, mrn="P7001")).json()
-    assert again["readmission"] is True
+    assert fd.post("/api/encounters", json=admission(db, mrn="P7001")).status_code == 409
+    doc = login("clinician")
+    doc.post(f"/api/encounters/{first['id']}/evaluate")
+    plan = doc.get(f"/api/encounters/{first['id']}").json()["plan"]
+    actions = [{"id": i["id"], "description": i["description"],
+                "due_offset_days": i["due_offset_days"]} for i in plan["interventions"]]
+    ok = doc.post(f"/api/encounters/{first['id']}/approve-discharge",
+                  json={"actions": actions, "readiness_reason": "test"})
+    assert ok.status_code == 200, ok.text
+    clock.advance(10 * 86400)
+    check = fd.get("/api/admissions/check?mrn=P7001").json()
+    assert check["within_30_days"] is True
+    again = fd.post("/api/encounters", json=admission(db, mrn="P7001", number_inpatient=0)).json()
+    assert again["readmission"] is True and again["high_priority"] is True
+    enc = db.get(Encounter, again["id"])
+    assert enc.number_inpatient == 3 and enc.readmission_of_id == first["id"]
+    db.expire_all()
+    out = db.scalar(select(Outcome).where(Outcome.encounter_id == first["id"]))
+    assert out.status.value == "READMITTED_30D"
     p = db.scalar(select(Patient).where(Patient.mrn == "P7001"))
     assert db.scalar(select(func.count()).select_from(Encounter)
                      .where(Encounter.patient_id == p.id)) == 2
 
 
 def test_admission_validation_and_roles(login, db):
-    c = login("clinician")
-    bad = c.post("/api/encounters", json=admission(db, diag_1="heart", age="old"))
-    assert bad.status_code == 422
-    assert login("coordinator").post("/api/encounters", json=admission(db)).status_code == 403
+    fd = login("frontdesk")
+    assert fd.post("/api/encounters", json=admission(db, diag_1="heart", age="old")).status_code == 422
+    for role in ("clinician", "coordinator", "admin"):
+        assert login(role).post("/api/encounters", json=admission(db)).status_code == 403
     gm = db.scalar(select(Department).where(Department.name == "General Medicine"))
-    # Dr. Ravi is Cardiology-scoped: cannot admit to General Medicine
-    assert login("ravi").post("/api/encounters",
-                              json=admission(db, department_id=gm.id)).status_code == 403
+    # Dr. Ravi works in Cardiology: cannot be the doctor for a General Medicine patient
+    bad = fd.post("/api/encounters", json=admission(db, department_id=gm.id,
+                                                     attending_clinician_id=doctor_id(db, "drravi")))
+    assert bad.status_code == 422
 
 
 def test_time_machine_moves_clock_and_is_admin_only(login):
@@ -76,7 +98,7 @@ def test_time_machine_moves_clock_and_is_admin_only(login):
     assert clock.get_offset_seconds() == 0
 
 
-def test_reset_keeps_only_the_four_role_accounts():
+def test_reset_keeps_only_the_five_role_accounts():
     from app.reset_data import reset_to_roles
     from tests.helpers import make_encounter
 
@@ -90,7 +112,8 @@ def test_reset_keeps_only_the_four_role_accounts():
         make_encounter(db, 1)
         out = reset_to_roles(db)
         users = db.scalars(select(User).order_by(User.username)).all()
-        assert [u.username for u in users] == ["admin", "coordanita", "drrao", "leader"]
+        assert [u.username for u in users] == ["admin", "coordanita", "drrao", "frontdesk",
+                                               "leader"]
         assert all(u.department_id is None and u.tour_completed_at is None for u in users)
         assert db.scalar(select(func.count()).select_from(Patient)) == 0
         assert db.scalar(select(func.count()).select_from(Department)) == 0

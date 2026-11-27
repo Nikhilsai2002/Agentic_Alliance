@@ -5,6 +5,7 @@ import { PatientCell } from "../../components/tables";
 import { Empty, ErrorBox, Loading, PageHeader, RiskBadge, Section, StatusChip } from "../../components/ui";
 import { date } from "../../format";
 import type { Department, StaffUser, WorklistRow } from "../../types";
+import { dueText } from "./CarePlan";
 
 export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
   const nav = useNavigate();
@@ -21,10 +22,13 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
             <tr key={r.id} className="clickable" tabIndex={0} onClick={() => nav(`/care/${r.id}`)}
                 onKeyDown={(k) => k.key === "Enter" && nav(`/care/${r.id}`)}>
               <td><PatientCell e={r} /></td>
-              <td><RiskBadge band={r.risk?.band} /></td>
+              <td><RiskBadge band={r.risk?.band} probability={r.risk?.probability} /></td>
               <td>{r.department.name}</td>
               <td>{date(r.discharged_at)}</td>
-              <td className={r.overdue_tasks ? "overdue-flag" : ""}>{date(r.next_due)}{r.overdue_tasks > 0 && <span className="cell-sub overdue-flag">{r.overdue_tasks} overdue</span>}</td>
+              <td className={r.overdue_tasks || (r.next_due_hours != null && r.next_due_hours < 24) ? "overdue-flag" : ""}>
+                {r.next_due ? dueText(r.next_due_hours, r.next_due) : "—"}
+                {r.overdue_tasks > 0 && <span className="cell-sub overdue-flag">{r.overdue_tasks} overdue</span>}
+                {r.escalated && <span className="cell-sub overdue-flag">Escalated</span>}</td>
               <td className="num">{r.pending_tasks}</td>
               <td><StatusChip status={r.task_status} /></td>
               <td>{r.assigned_coordinators.join(", ") || "—"}</td>
@@ -72,7 +76,7 @@ export function WorklistPage() {
   return (
     <>
       <PageHeader title="Care coordination worklist"
-                  subtitle="Discharged patients with approved activities. Ordered by open escalation, then overdue work, then predicted risk, then next due date." />
+                  subtitle="Doctor-approved discharges, highest predicted risk first. Red shows anything overdue, escalated or due within 24 hours." />
       <Section title={data ? `${data.total} patients${activity ? ` with ${ACTIVITY_LABEL[activity] ?? activity}` : ""}` : "Patients"}
                actions={(band || dept || activity) && <button className="btn small" onClick={() => setParams(coordParam === "mine" ? {} : { coordinator: coordParam }, { replace: true })}>Clear filters</button>}>
         <div className="filters" data-tour="worklist">

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api, errorText, useApi } from "../../api";
-import { ErrorBox, Loading, PageHeader, Section, useToast } from "../../components/ui";
+import { useSearchParams } from "react-router-dom";
+import { ErrorBox, Loading, PageHeader, RiskBadge, Section, Tabs, useToast } from "../../components/ui";
+import type { Band } from "../../types";
 import { dateTime } from "../../format";
 import type { StaffUser } from "../../types";
 
@@ -19,7 +21,7 @@ function summarise(r: Row): string {
   return bits.join(" · ");
 }
 
-export function AuditHistoryPage() {
+function AuditLog() {
   const [page, setPage] = useState(1);
   const [action, setAction] = useState("");
   const [userId, setUserId] = useState("");
@@ -41,7 +43,7 @@ export function AuditHistoryPage() {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   return (
     <>
-      <PageHeader title="Audit history" subtitle="Who did what, and when. Every entry is hash-chained to the one before it, so later edits or deletions are detectable."
+      <PageHeader title="Audit and predictions" subtitle="Who did what, and when. Every entry is hash-chained to the one before it, so later edits or deletions are detectable."
                   actions={<button className="btn" data-tour="verify-chain" onClick={runVerify}>Verify chain</button>} />
       {verify && <p className={`notice ${verify.startsWith("Chain broken") ? "alert" : ""}`} role="status">{verify}</p>}
       <Section title={data ? `${data.total.toLocaleString()} entries` : "Entries"}>
@@ -85,6 +87,50 @@ export function AuditHistoryPage() {
           </>
         )}
       </Section>
+    </>
+  );
+}
+
+interface Pred { id: number; at: string; encounter_id: number; encounter_code: string; patient: string; department: string; probability: number; band: Band; stage: string; model_version: string; explainer: string; is_latest: boolean; triggered_by: string | null }
+
+function PredictionLog() {
+  const [page, setPage] = useState(1);
+  const { data, error, loading, reload } = useApi<{ total: number; page_size: number; items: Pred[] }>(`/api/admin/predictions?page=${page}`);
+  if (loading && !data) return <Loading />;
+  if (error || !data) return <ErrorBox message={error ?? "Unavailable"} onRetry={reload} />;
+  const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+  return (
+    <Section title={`${data.total} AI risk predictions`}>
+      <p className="muted">Every readmission-risk score the model produced, with who triggered it. Read-only compliance record.</p>
+      <div className="table-wrap">
+        <table className="data">
+          <thead><tr><th>Time</th><th>Patient / stay</th><th>Risk</th><th>Model</th><th>Triggered by</th><th>Current?</th></tr></thead>
+          <tbody>{data.items.map((p) => (
+            <tr key={p.id}><td style={{ whiteSpace: "nowrap" }}>{dateTime(p.at)}</td>
+              <td>{p.patient}<span className="cell-sub">{p.encounter_code} · {p.department}</span></td>
+              <td><RiskBadge band={p.band} probability={p.probability} /></td>
+              <td className="mono">{p.model_version}<span className="cell-sub">{p.explainer} explainer</span></td>
+              <td>{p.triggered_by ?? "—"}</td><td>{p.is_latest ? "Latest" : "Superseded"}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div className="row" style={{ marginTop: 12 }}>
+        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+        <span className="muted">Page {page} of {pages}</span>
+        <button className="btn small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+      </div>
+    </Section>
+  );
+}
+
+export function AuditHistoryPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") ?? "audit";
+  return (
+    <>
+      <Tabs tabs={[{ id: "audit", label: "Audit history" }, { id: "predictions", label: "Prediction log" }]} active={tab}
+            onChange={(t) => setParams({ tab: t }, { replace: true })} />
+      {tab === "audit" ? <AuditLog /> : <><PageHeader title="Prediction log" subtitle="Every AI risk prediction, its model version and who triggered it." /><PredictionLog /></>}
     </>
   );
 }

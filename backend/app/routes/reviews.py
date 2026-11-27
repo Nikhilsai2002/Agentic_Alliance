@@ -11,7 +11,7 @@ from app.security import STAFF, require_role
 from app.services import present, scoping, workflow
 
 router = APIRouter(tags=["reviews"])
-CLIN = (Role.CLINICIAN, Role.ADMIN)
+CLIN = (Role.CLINICIAN,)  # clinical decisions are doctors' only
 
 
 def _plan(db: Session, plan_id: int, user: User) -> CarePlan:

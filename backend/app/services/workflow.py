@@ -300,6 +300,10 @@ def discharge(db: Session, enc: Encounter, user: User) -> Encounter:
         raise bad_request("already_discharged", "Encounter already discharged", 409)
     if enc.readiness != Readiness.FIT_FOR_DISCHARGE:
         raise bad_request("not_fit", "Only a patient marked fit for discharge can be discharged")
+    plan = current_plan(db, enc.id)
+    if not plan or plan.status not in (ReviewStatus.APPROVED, ReviewStatus.MODIFIED):
+        raise bad_request("plan_not_approved",
+                          "Approve the care plan first (Discharge review → Approve discharge)")
     enc.status = EncounterStatus.DISCHARGED
     enc.discharged_at = clock.now()
     if not db.scalar(select(Outcome).where(Outcome.encounter_id == enc.id)):
@@ -311,6 +315,11 @@ def discharge(db: Session, enc: Encounter, user: User) -> Encounter:
 
 
 def pick_coordinator(db: Session, enc: Encounter) -> User | None:
+    """Front Desk's chosen coordinator first; else one in the department; else any."""
+    if enc.assigned_coordinator_id:
+        chosen = db.get(User, enc.assigned_coordinator_id)
+        if chosen and chosen.is_active:
+            return chosen
     q = select(User).where(User.role == Role.COORDINATOR, User.is_active.is_(True))
     return (db.scalar(q.where(User.department_id == enc.department_id).order_by(User.id))
             or db.scalar(q.where(User.department_id.is_(None)).order_by(User.id)))
@@ -329,13 +338,73 @@ def activate_if_ready(db: Session, enc: Encounter, user: User | None) -> int:
         if iv.status == IS.APPROVED:
             iv.status = IS.ASSIGNED
             iv.assigned_coordinator_id = coord.id if coord else None
-            iv.due_at = enc.discharged_at + dt.timedelta(days=iv.due_offset_days)
+            # At least one day: a "day 0" item must not be overdue the moment of discharge
+            iv.due_at = enc.discharged_at + dt.timedelta(days=max(iv.due_offset_days, 1))
             iv.updated_at = clock.now()
             n += 1
     if n:
         audit_chain.record(db, user, "plan.activate", "encounter", enc.id,
                            {"activated": n, "coordinator_id": coord.id if coord else None})
     return n
+
+
+# ------------------------------------------------------------------ doctor decisions
+def _same_actions(suggested: list[dict] | None, final: list[dict]) -> bool:
+    if suggested is None:
+        return True
+    def norm(xs):  # new actions have no id yet
+        return sorted((x.get("id") or 0, x["description"].strip(), int(x["due_offset_days"]))
+                      for x in xs)
+    return norm(suggested) == norm(final)
+
+
+def approve_discharge(db: Session, enc: Encounter, user: User, actions: list[dict],
+                      guide_text: str | None, comment: str | None,
+                      readiness_reason: str | None) -> CarePlan:
+    """Doctor's single decision: lock the plan, mark fit, discharge, start follow-up."""
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("not_admitted", "This patient has already been discharged", 409)
+    plan = current_plan(db, enc.id)
+    if not plan or not enc.evaluated_at:
+        raise bad_request("not_evaluated", "Evaluate the patient for discharge first")
+    _require_pending(plan)
+    if not actions:
+        raise bad_request("empty_plan", "Keep at least one follow-up action")
+    if guide_text is not None:
+        if not guide_text.strip():
+            raise bad_request("guide_required", "The discharge guide cannot be empty")
+        plan.guide_text = guide_text.strip()[:6000]
+    final = [{"id": a.get("id"), "description": a["description"],
+              "due_offset_days": int(a.get("due_offset_days", 3))} for a in actions]
+    unchanged = _same_actions(plan.suggested_actions_json, final)
+    plan.approved_with_changes = not unchanged
+    if unchanged:
+        approve_plan(db, plan, user, comment)
+    else:
+        modify_plan(db, plan, user, actions, comment)
+    set_readiness(db, enc, Readiness.FIT_FOR_DISCHARGE, readiness_reason, user)
+    discharge(db, enc, user)
+    return plan
+
+
+def hold_discharge(db: Session, enc: Encounter, user: User, readiness: Readiness,
+                   reason: str) -> Encounter:
+    if readiness not in (Readiness.DISCHARGE_POSTPONED, Readiness.NOT_FIT_FOR_DISCHARGE):
+        raise bad_request("bad_hold", "Hold as 'Discharge postponed' or 'Not fit for discharge'")
+    return set_readiness(db, enc, readiness, reason, user)
+
+
+def schedule_intervention(db: Session, iv: Intervention, when: dt.datetime, user: User,
+                          comment: str | None) -> Intervention:
+    """Pending -> Scheduled (a call/visit booked for a time)."""
+    if iv.status not in (IS.ASSIGNED, IS.IN_PROGRESS, IS.ESCALATED):
+        raise bad_request("invalid_transition", "Only pending activities can be scheduled", 409)
+    iv.status, iv.scheduled_for, iv.updated_at = IS.IN_PROGRESS, when, clock.now()
+    if comment:
+        iv.coordinator_comments = comment
+    audit_chain.record(db, user, "intervention.schedule", "intervention", iv.id, {
+        "encounter_id": iv.encounter_id, "scheduled_for": when.isoformat()})
+    return iv
 
 
 # ------------------------------------------------------------------ coordinator actions

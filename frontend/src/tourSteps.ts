@@ -12,53 +12,57 @@ export function tourSteps(role: Role, name: string): TourStep[] {
   switch (role) {
     case "admin":
       return [
-        { route: "/admin", title: `Welcome, ${first}`, body: "As Admin you manage the application: departments, user accounts for all four roles, patient import and the audit history. You do not make treatment decisions. This short guide shows you around." },
-        { route: "/admin", target: "getting-started", title: "Getting started", body: "On a new system, follow these steps: add departments, create staff accounts, then admit the first patient. The checklist ticks itself as you go." },
-        { route: "/admin", target: "kpis", title: "Hospital at a glance", body: "Live counts from the database. Select any card to open the list behind the number, already filtered." },
-        { route: "/admin/departments", target: "add-department", title: "Departments", body: "Add, edit or deactivate departments. Inactive departments cannot receive imported patients." },
-        { route: "/admin/users", target: "add-user", title: "Create accounts", body: "Create users for any of the four roles: Admin, Clinician, Care coordinator or Leadership. Give staff a department to limit what they see." },
-        { route: "/admin/users", target: "users-table", title: "Manage users", body: "Edit a user's role or department, reset a password, or deactivate an account. Every change is recorded in the audit history." },
-        { route: "/patients", target: "import", title: "Import patients", body: "Upload a CSV using the template. Good rows are imported and scored; rows with problems are listed with their row number and reason." },
-        { route: "/admin/audit", target: "verify-chain", title: "Audit history", body: "See who did what and when. Verify chain checks that no entry has been edited or deleted since it was written." },
-        { route: "/admin/time-machine", title: "Time Machine (testing)", body: "Move the application's clock forward to test overdue activities, escalation response times and 30-day outcomes without waiting days." },
+        { route: "/admin", title: `Welcome, ${first}`, body: "As Admin you oversee the whole hospital in CareGuard: staff accounts for all five roles, departments and beds, every AI setting, analytics on each doctor and coordinator, and the audit trail. You do not register patients or make treatment decisions." },
+        { route: "/admin", target: "getting-started", title: "Getting started", body: "On a new system: add departments with bed counts, create staff accounts, upload hospital guidelines and review AI settings. Front Desk then admits the first patient." },
+        { route: "/admin", target: "admin-funnel", title: "End-to-end activity", body: "How many patients reached each step: admitted, assigned, evaluated, discharge approved, follow-ups completed, outcome verified." },
+        { route: "/admin/performance", target: "perf-doctors", title: "Staff performance", body: "Each doctor's workload, evaluations, approvals, holds, agreement with AI plans, time to discharge and verified readmission rate; each coordinator's on-time rate and overdue work." },
+        { route: "/admin/users", target: "add-user", title: "Users and roles", body: "Create accounts for Admin, Front Desk, Doctor, Care coordinator and Leadership. Usernames are generated; sign-in details are emailed (or handed over on the live site)." },
+        { route: "/admin/departments", target: "add-department", title: "Departments and beds", body: "Set bed counts and readmission cost assumptions. Front Desk sees free beds; Leadership's estimate uses the costs." },
+        { route: "/admin/ai", target: "ai-features", title: "AI Governance", body: "All AI is managed here: switch each feature on or off, choose which roles may use it, pick the model, set risk thresholds, manage the guideline library and read the AI activity log." },
+        { route: "/admin/audit", target: "verify-chain", title: "Audit and predictions", body: "Every action and every AI prediction, with who did it and when. Verify chain checks nothing was altered." },
         guideStep,
-        { title: "You're ready", body: "Start with Getting started on your dashboard: add departments, then staff accounts." },
+        { title: "You're ready", body: "Start with Getting started on the Overview." },
+      ];
+    case "front_desk":
+      return [
+        { route: "/front-desk", title: `Welcome, ${first}`, body: "You keep patient intake flowing: register patients, open admissions, attach lab reports and route each patient to a doctor and a care coordinator." },
+        { route: "/front-desk", target: "kpis", title: "Your shift at a glance", body: "Admissions today, patients waiting for a doctor, readmissions and reports. Select a card to open the list." },
+        { route: "/admissions/new", target: "fd-find", title: "Find or register", body: "Search for a returning patient first. If they were discharged in the last 30 days you'll see a red readmission alert: admitting them closes the loop on their last stay and flags them high priority." },
+        { route: "/admissions/new", target: "fd-routing", title: "Route the patient", body: "Choose the department, ward and bed, then the attending doctor (required) and a care coordinator. The doctor is notified straight away." },
+        { route: "/patients", target: "patient-filters", title: "Patients and reports", body: "Open any patient to upload lab PDFs and clinical notes (they are indexed for the doctor), update ward, bed or contact details, or reassign the doctor. You can also import a CSV." },
+        guideStep,
+        { title: "You're ready", body: "Start with + Admit patient." },
       ];
     case "clinician":
       return [
-        { route: "/clinician", title: `Welcome, ${first}`, body: "You are the decision-maker. CareGuard shows each patient's predicted readmission risk, the reasons behind it and a proposed plan. Nothing reaches coordinators until you approve it." },
-        { route: "/clinician", target: "kpis", title: "Your patients at a glance", body: "High-risk patients, pending reviews, discharge assessments and open escalations. Select a card to open that filtered list." },
-        { route: "/admissions/new", title: "Admit a patient", body: "Use New admission to add a patient. When you save, the model scores their readmission risk straight away." },
-        { route: "/clinician", target: "pending-reviews", title: "Plans waiting for you", body: "Highest predicted risk first. Select a row to open the full patient record." },
-        { route: "/reviews", target: "review-queue", title: "Review queue", body: "Open a plan to approve it, modify it (changes are recorded as a before/after difference) or reject it with a reason." },
-        { route: "/reviews", title: "The patient record", body: "Each record has ten tabs: overview, demographics, medical history, encounters, risk prediction, explainable AI, intervention plan, clinical review, follow-up history and discharge summary. Discharge readiness is your separate decision; the risk score never changes it." },
-        { route: "/patients", target: "patient-filters", title: "Find any patient", body: "Search by name or MRN and filter by status, risk, readiness, plan or department." },
-        { route: "/escalations", target: "escalation-filters", title: "Escalations", body: "Concerns reported after discharge. Acknowledge them, then record your assessment to resolve them. The patient's original words are always kept." },
+        { route: "/doctor", title: `Welcome, ${first}`, body: "You decide discharge. For each assigned patient, select Evaluate for discharge: the model scores 30-day readmission risk and explains it, and the AI drafts a care plan and discharge guide from hospital guidelines. You edit, then approve or hold." },
+        { route: "/doctor", target: "kpis", title: "Your patients at a glance", body: "Awaiting evaluation, ready for your decision, held, approved, readmissions and escalations. Select a card to filter your list." },
+        { route: "/doctor/queue", target: "doc-filters", title: "My patients", body: "Filter by status. 30-day readmissions are flagged and listed first. Open a patient to reach their Discharge review." },
+        { route: "/doctor/queue", title: "Discharge review", body: "In a patient's Discharge review: Evaluate, check the risk score and drivers (+ points raise the score), read the AI summary of uploaded reports and the guidelines it cited, tick or untick plan actions, edit the guide, then Approve discharge & care plan or Hold discharge with a reason." },
+        { route: "/escalations", target: "escalation-filters", title: "Escalations", body: "Concerns raised after discharge. Acknowledge, then record your assessment. The patient's words are always kept." },
         guideStep,
-        { title: "You're ready", body: "Start with your pending reviews." },
+        { title: "You're ready", body: "Start with patients awaiting evaluation." },
       ];
     case "coordinator":
       return [
-        { route: "/coordinator", title: `Welcome, ${first}`, body: "You make sure approved care plans are carried out after discharge: calls, appointments and follow-ups. You do not change predictions or make clinical decisions." },
+        { route: "/coordinator", title: `Welcome, ${first}`, body: "You carry out doctor-approved plans after discharge: deliver the discharge guide, make the calls and visits, and flag anyone who is getting worse." },
         { route: "/coordinator", target: "kpis", title: "Your work at a glance", body: "Pending, overdue and completed activities, and escalated cases. Select a card to open the worklist with that filter." },
-        { route: "/coordinator", target: "overdue", title: "Overdue first", body: "Activities whose due date has passed. Overdue is never counted as completed." },
-        { route: "/worklist", target: "worklist", title: "Worklist", body: "Ordered by open escalation, then overdue work, then predicted risk. Filter by risk, department, task status or coordinator, and select a patient to open their care plan." },
-        { route: "/worklist", title: "Recording a call", body: "On a care plan, select Record follow-up call. Note whether you reached the patient, what they said and any symptoms. If they report a worrying symptom, tick Escalate so the clinical team is notified at once." },
+        { route: "/worklist", target: "worklist", title: "Risk-prioritised worklist", body: "Highest predicted risk first. Red marks anything overdue, escalated or due within 24 hours. Open a patient to work their plan." },
+        { route: "/worklist", title: "Discharge packet and tasks", body: "On a patient's page: print or send the approved guide (SMS/WhatsApp are simulated), translate it if allowed, then move each task Pending → Scheduled → Completed. Record calls and tick Escalate if the patient reports a worrying symptom." },
         { route: "/escalations", target: "escalation-filters", title: "Escalation status", body: "Follow each escalation from Open to Under review to Resolved." },
         guideStep,
-        { title: "You're ready", body: "Start with anything overdue." },
+        { title: "You're ready", body: "Start at the top of your worklist." },
       ];
     case "leader":
       return [
-        { route: "/leadership", title: `Welcome, ${first}`, body: "This view shows how the readmission programme is performing. Rates use verified outcomes only; predictions are shown separately and never counted as readmissions." },
-        { route: "/leadership", target: "kpis", title: "Headline numbers", body: "Verified readmission rate, outcomes awaiting verification, intervention completion and escalation response. Select a card to jump to its detail." },
-        { route: "/leadership", target: "dept-rates", title: "By department", body: "Verified 30-day readmission rate per department. Small samples are flagged because their rates are unstable." },
-        { route: "/leadership", target: "pred-vs-actual", title: "Predicted versus actual", body: "For patients with a verified outcome, compare what the model predicted with what happened, by risk band." },
-        { route: "/leadership", target: "interventions", title: "Intervention completion", body: "How many approved activities were completed, are pending or are overdue." },
-        { route: "/model", target: "confusion", title: "Model performance", body: "Offline test results: confusion matrix, ROC-AUC, precision, recall, F1 and accuracy, with calibration." },
-        { route: "/tuner", target: "tuner", title: "Threshold tuner", body: "Set how many patients are flagged High risk to match your coordinators' capacity, and see the trade-off in readmissions caught and missed." },
+        { route: "/leadership", title: `Welcome, ${first}`, body: "This view shows how the readmission programme performs. Rates use verified outcomes only; estimates are clearly labelled as assumptions." },
+        { route: "/leadership", target: "kpis", title: "Quality and impact", body: "Doctor agreement with AI plans, coordinator on-time rate, overdue follow-ups, and estimated beds and costs saved." },
+        { route: "/leadership", target: "lead-overdue", title: "Overdue follow-ups", body: "High-risk patients whose follow-up passed its deadline, with those past the alert time escalated to you." },
+        { route: "/leadership", target: "dept-rates", title: "By department", body: "Verified 30-day readmission rate, high-risk volume and average risk per department." },
+        { route: "/leadership", target: "lead-impact", title: "Bed and cost estimate", body: "A scenario estimate from completed high-risk follow-up bundles, using Admin's assumptions. Not a measured effect." },
         guideStep,
-        { title: "You're ready", body: "Start with the department rates." },
+        { title: "You're ready", body: "Start with the overdue follow-ups." },
       ];
   }
+  return [];
 }

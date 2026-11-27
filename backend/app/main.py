@@ -17,8 +17,12 @@ from app.routes import (
     auth,
     coordination,
     demo,
+    doctor,
     encounters,
+    governance,
     health,
+    insights,
+    knowledge,
     model,
     predictions,
     reviews,
@@ -59,8 +63,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     errors.install(app)
-    for r in (health, auth, predictions, model, audit, admissions, encounters, reviews,
-              coordination, admin, analytics, demo):
+    for r in (health, auth, predictions, model, audit, admissions, doctor, encounters, reviews,
+              coordination, admin, analytics, insights, knowledge, governance, demo):
         app.include_router(r.router)
     return app
 

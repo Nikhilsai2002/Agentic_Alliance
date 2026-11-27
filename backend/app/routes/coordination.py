@@ -54,6 +54,7 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
         rows.append({
             **present.encounter_summary(db, enc),
             "next_due": present.iso(dues[0]) if dues else None,
+            "next_due_hours": round((dues[0] - now).total_seconds() / 3600, 1) if dues else None,
             "pending_tasks": len(active), "overdue_tasks": len(overdue),
             "due_tasks": len(due),  # pending and not yet overdue
             "completed_tasks": sum(iv.status == IS.COMPLETED for iv in ivs),
@@ -98,9 +99,9 @@ def worklist(band: str | None = None, department_id: int | None = None,
         coordinator_id = user.id
     if coordinator_id:
         rows = [r for r in rows if coordinator_id in r["assigned_coordinator_ids"]]
-    # Priority (PRD module 6): open escalation, overdue, risk, then earliest due date
-    rows.sort(key=lambda r: (not r["escalated"], not r["overdue_tasks"],
-                             -(r["risk"]["probability"] if r["risk"] else 0),
+    # Risk-prioritised: highest predicted risk first, then earliest due date.
+    # Escalated / overdue rows are highlighted in the UI rather than reordered.
+    rows.sort(key=lambda r: (-(r["risk"]["probability"] if r["risk"] else 0),
                              r["next_due"] or "9999"))
     return {"items": rows, "total": len(rows)}
 
@@ -139,6 +140,20 @@ def set_status(iv_id: int, body: StatusIn, db: Session = Depends(get_db),
                user: User = Depends(require_role(*COORD))):
     iv = workflow.change_intervention_status(db, _intervention(db, iv_id, user), body.status,
                                              user, body.comment)
+    db.commit()
+    return present.intervention_out(db, iv)
+
+
+class ScheduleIn(BaseModel):
+    scheduled_for: dt.datetime
+    comment: str | None = None
+
+
+@router.put("/api/interventions/{iv_id}/schedule")
+def schedule(iv_id: int, body: ScheduleIn, db: Session = Depends(get_db),
+             user: User = Depends(require_role(*COORD))):
+    iv = workflow.schedule_intervention(db, _intervention(db, iv_id, user),
+                                        _aware(body.scheduled_for), user, body.comment)
     db.commit()
     return present.intervention_out(db, iv)
 

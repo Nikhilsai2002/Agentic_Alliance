@@ -4,7 +4,8 @@ import { useAuth } from "../auth";
 
 const DEMO_ACCOUNTS = [
   ["Admin", "admin"],
-  ["Clinician", "drrao"],
+  ["Front Desk", "frontdesk"],
+  ["Doctor", "drrao"],
   ["Care coordinator", "coordanita"],
   ["Leadership", "leader"],
 ] as const;

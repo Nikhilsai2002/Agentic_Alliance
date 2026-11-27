@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useApi } from "../../api";
 import { BarChart, ErrorBox, Kpi, KpiRow, Loading, PageHeader, Section, StatusChip } from "../../components/ui";
-import { num } from "../../format";
+import { num, pct } from "../../format";
 
 interface Overview {
   total_patients: number;
@@ -14,11 +14,12 @@ interface Overview {
 }
 
 /** Shown until the hospital is set up: departments, staff accounts, first patient. */
-function GettingStarted({ depts, users, patients }: { depts: number; users: number; patients: number }) {
+function GettingStarted({ depts, users, patients, guidelines }: { depts: number; users: number; patients: number; guidelines: number }) {
   const steps = [
-    { done: depts > 0, text: "Add your departments", to: "/admin/departments", detail: `${depts} so far` },
-    { done: users > 4, text: "Create staff accounts (clinicians, care coordinators, leadership)", to: "/admin/users", detail: `${users} accounts` },
-    { done: patients > 0, text: "Admit or import the first patient", to: "/admissions/new", detail: `${patients} patients` },
+    { done: depts > 0, text: "Add departments with bed counts", to: "/admin/departments", detail: `${depts} so far` },
+    { done: users > 5, text: "Create staff accounts (doctors, care coordinators, front desk, leadership)", to: "/admin/users", detail: `${users} accounts` },
+    { done: guidelines > 0, text: "Upload hospital guidelines and review AI settings", to: "/admin/ai?tab=knowledge", detail: `${guidelines} guidelines` },
+    { done: patients > 0, text: "Front Desk admits the first patient", to: "/admin/users", detail: `${patients} patients` },
   ];
   if (steps.every((s) => s.done)) return null;
   return (
@@ -38,17 +39,43 @@ function GettingStarted({ depts, users, patients }: { depts: number; users: numb
 
 const STATUS_ORDER = ["AWAITING_APPROVAL", "APPROVED", "ASSIGNED", "IN_PROGRESS", "OVERDUE", "ESCALATED", "COMPLETED", "CANCELLED", "REJECTED"];
 
+interface Analytics {
+  funnel: { step: string; count: number }[];
+  kpis: { ai_evaluations: number; ai_drafted_plans: number; clinician_agreement_rate: number | null; follow_up_completion: number | null; overdue_now: number; verified_readmission_rate: number | null; open_escalations: number };
+}
+
 export function AdminDashboard() {
   const { data, error, loading, reload } = useApi<Overview>("/api/admin/overview");
+  const an = useApi<Analytics>("/api/admin/analytics");
+  const guides = useApi<unknown[]>("/api/guidelines");
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorBox message={error ?? "No data"} onRetry={reload} />;
   const r = data.readmissions;
   const verified = r.verified_readmitted + r.verified_not_readmitted;
+  const a = an.data;
 
   return (
     <>
-      <PageHeader title="Hospital overview" subtitle="Hospital-wide counts, live from the database." />
-      <GettingStarted depts={data.departments.length} users={data.users.total} patients={data.total_patients} />
+      <PageHeader title="Hospital overview" subtitle="End-to-end activity across the hospital, live from the database." />
+      <GettingStarted depts={data.departments.length} users={data.users.total} patients={data.total_patients} guidelines={guides.data?.length ?? 0} />
+      {a && (
+        <div className="grid-2">
+          <Section title="Patient journey, end to end" tour="admin-funnel">
+            <BarChart ariaLabel="Patients at each step of the journey" format={(v) => num(v)}
+                      data={a.funnel.map((f) => ({ label: f.step, value: f.count }))} />
+          </Section>
+          <Section title="AI and care quality" actions={<Link className="btn small" to="/admin/performance">Staff performance</Link>}>
+            <div className="kpi-row" style={{ marginBottom: 0 }}>
+              <Kpi label="AI evaluations" value={num(a.kpis.ai_evaluations)} hint={`${a.kpis.ai_drafted_plans} AI-drafted plans`} to="/admin/ai?tab=activity" />
+              <Kpi label="Doctor agreement with AI plans" value={pct(a.kpis.clinician_agreement_rate, 0)} to="/admin/performance" />
+              <Kpi label="Follow-ups completed" value={pct(a.kpis.follow_up_completion, 0)} tone="ok" to="/admin/performance" />
+              <Kpi label="Overdue now" value={num(a.kpis.overdue_now)} tone={a.kpis.overdue_now ? "alert" : undefined} to="/leadership" />
+              <Kpi label="Verified readmission rate" value={pct(a.kpis.verified_readmission_rate)} to="/leadership#dept-rates" />
+              <Kpi label="Open escalations" value={num(a.kpis.open_escalations)} tone={a.kpis.open_escalations ? "alert" : undefined} to="/escalations" />
+            </div>
+          </Section>
+        </div>
+      )}
       <KpiRow>
         <Kpi label="Total patients" value={num(data.total_patients)} to="/patients" />
         <Kpi label="Current admissions" value={num(data.current_admissions)} to="/patients?status=ADMITTED" />

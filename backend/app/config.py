@@ -59,8 +59,11 @@ class Settings(BaseSettings):
     temp_password_hours: int = 72
 
     # Optional LLM (never in the safety path)
-    llm_provider: str = ""
+    llm_provider: str = ""  # groq | "" (off: rules-only drafting)
     llm_api_key: str = ""
+    llm_model: str = "openai/gpt-oss-120b"
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_timeout_seconds: float = 45.0
 
     # Seed passwords (demo only)
     seed_admin_password: str = ""

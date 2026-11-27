@@ -66,7 +66,9 @@ def test_credentials_are_emailed_not_returned(login, db):
     assert body["credentials"]["email_status"] == "SENT"
     assert body["credentials"]["temporary_password"] is None  # admin never sees it when sent
     assert body["password_status"] == "temporary"
-    html_part = mailer.OUTBOX[-1].get_body(preferencelist=("html",)).get_content()
+    import html as _html
+
+    html_part = _html.unescape(mailer.OUTBOX[-1].get_body(preferencelist=("html",)).get_content())
     assert temp in html_part and username in html_part
     log = db.scalar(select(EmailLog).where(EmailLog.to_addr == to))
     assert log.status == "SENT" and temp not in (log.subject + (log.error or ""))

@@ -80,12 +80,56 @@ class BandsIn(BaseModel):
     mode: Literal["percentile", "fixed"] = "percentile"
     high_top_fraction: float = Field(0.10, ge=0.01, le=0.5)
     medium_next_fraction: float = Field(0.20, ge=0.0, le=0.6)
+    fixed_high_cutoff: float | None = Field(None, gt=0, lt=1)
+    fixed_medium_cutoff: float | None = Field(None, gt=0, lt=1)
 
     @model_validator(mode="after")
     def _sum(self):
         if self.high_top_fraction + self.medium_next_fraction > 0.95:
             raise ValueError("high + medium fractions must be at most 0.95")
+        if self.mode == "fixed":
+            if self.fixed_high_cutoff is None or self.fixed_medium_cutoff is None:
+                raise ValueError("fixed mode needs high and medium cutoffs")
+            if self.fixed_medium_cutoff >= self.fixed_high_cutoff:
+                raise ValueError("medium cutoff must be below the high cutoff")
         return self
+
+
+@router.get("/api/model/cutoff-preview")
+def cutoff_preview(high: float, medium: float,
+                   _: User = Depends(require_role(Role.ADMIN, Role.LEADER))):
+    """How many test-set patients each fixed cutoff would flag (offline metrics)."""
+    _md()
+    _y, p = bands.test_predictions()
+    return {"label": OFFLINE_LABEL, "max_probability": float(p.max()),
+            "high": bands.counts_at(high), "medium_or_higher": bands.counts_at(medium)}
+
+
+class OpsIn(BaseModel):
+    overdue_alert_hours: float = Field(48, ge=1, le=720)
+    assumed_risk_reduction: float = Field(0.2, ge=0, le=0.9)
+    default_readmission_cost: float = Field(150000, ge=0, le=1e8)
+    default_readmission_los: float = Field(5, ge=0, le=60)
+
+
+@router.get("/api/settings/operations")
+def get_ops(db: Session = Depends(get_db), _: User = Depends(require_role(*STAFF))):
+    return bands.operations(db)
+
+
+@router.put("/api/settings/operations")
+def put_ops(body: OpsIn, db: Session = Depends(get_db),
+            user: User = Depends(require_role(Role.ADMIN))):
+    before = bands.operations(db)
+    row = db.get(AppSetting, bands.OPS_KEY)
+    if row is None:
+        row = AppSetting(key=bands.OPS_KEY, value_json={})
+        db.add(row)
+    row.value_json, row.updated_by, row.updated_at = body.model_dump(), user.id, clock.now()
+    audit_chain.record(db, user, "settings.operations.update", "app_setting", bands.OPS_KEY,
+                       {"before": before, "after": body.model_dump()})
+    db.commit()
+    return bands.operations(db)
 
 
 @router.get("/api/settings/bands")
@@ -96,10 +140,11 @@ def get_bands(db: Session = Depends(get_db), _: User = Depends(require_role(*STA
 
 @router.put("/api/settings/bands")
 def put_bands(body: BandsIn, db: Session = Depends(get_db),
-              user: User = Depends(require_role(Role.LEADER, Role.ADMIN))):
+              user: User = Depends(require_role(Role.ADMIN))):
     _md()
     before = bands.current(db)
-    cfg = bands.build(body.mode, body.high_top_fraction, body.medium_next_fraction)
+    cfg = bands.build(body.mode, body.high_top_fraction, body.medium_next_fraction,
+                      body.fixed_high_cutoff, body.fixed_medium_cutoff)
     row = db.get(AppSetting, bands.SETTING_KEY)
     if row is None:
         row = AppSetting(key=bands.SETTING_KEY, value_json=cfg)

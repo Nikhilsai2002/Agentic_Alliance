@@ -6,7 +6,7 @@ import { dateTime } from "../../format";
 import type { Health } from "../../api";
 import type { Department, StaffUser } from "../../types";
 
-const ROLES = [["admin", "Admin"], ["clinician", "Clinician"], ["coordinator", "Care coordinator"], ["leader", "Leadership"]] as const;
+const ROLES = [["admin", "Admin"], ["front_desk", "Front Desk"], ["clinician", "Doctor"], ["coordinator", "Care coordinator"], ["leader", "Leadership"]] as const;
 const roleLabel = (r: string) => ROLES.find(([k]) => k === r)?.[1] ?? r;
 
 interface Form { id?: number; email: string; first_name: string; last_name: string; role: StaffUser["role"]; department_id: string; is_active: boolean; username?: string; temporary_password: string }
@@ -111,8 +111,8 @@ export function UsersPage() {
     <>
       <PageHeader title="Users and roles"
                   subtitle={manual
-                    ? "Four roles: Admin, Clinician, Care coordinator and Leadership. Enter a person's name, email, role and department. CareGuard creates their username; you give them a temporary password, and they choose their own at first sign-in."
-                    : "Four roles: Admin, Clinician, Care coordinator and Leadership. Enter a person's name, email, role and department. CareGuard creates their username and emails them a temporary password; they choose their own password at first sign-in."}
+                    ? "Five roles: Admin, Front Desk, Doctor, Care coordinator and Leadership. Enter a person's name, email, role and department. CareGuard creates their username; you give them a temporary password, and they choose their own at first sign-in."
+                    : "Five roles: Admin, Front Desk, Doctor, Care coordinator and Leadership. Enter a person's name, email, role and department. CareGuard creates their username and emails them a temporary password; they choose their own password at first sign-in."}
                   actions={<button className="btn primary" data-tour="add-user" onClick={openNew}>+ Add user</button>} />
       {users.loading && !users.data ? <Loading /> : users.error ? <ErrorBox message={users.error} onRetry={users.reload} /> : (
         <Section title={`${rows.length} users`} tour="users-table" actions={

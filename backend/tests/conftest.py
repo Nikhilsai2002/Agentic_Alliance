@@ -10,6 +10,8 @@ os.environ["CRON_SECRET"] = "test-cron-secret"
 os.environ["JWT_SECRET"] = "test-jwt-secret"
 os.environ["EXPLAINER"] = "path"
 os.environ["EMAIL_MODE"] = "memory"  # never send real email from tests
+os.environ["LLM_PROVIDER"] = ""  # never call the real AI provider; tests fake it when needed
+os.environ["LLM_API_KEY"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -40,6 +42,7 @@ EMAILS = {
     "clinician": "dr.rao@careguard.demo",
     "coordinator": "coord.anita@careguard.demo",
     "leader": "leader@careguard.demo",
+    "frontdesk": "frontdesk@careguard.demo",
     "ravi": "dr.ravi@careguard.demo",  # Cardiology-scoped clinician
     "suresh": "suresh@careguard.demo",  # Cardiology-scoped coordinator
 }

@@ -77,19 +77,28 @@ class DepartmentIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     description: str | None = Field(None, max_length=300)
     is_active: bool = True
+    bed_count: int | None = Field(None, ge=0, le=5000)
+    readmission_cost: float | None = Field(None, ge=0, le=1e8)  # INR per readmission
+    avg_readmission_los: float | None = Field(None, ge=0, le=60)  # days
+
+
+def _dept_out(db: Session, d: Department) -> dict:
+    occupied = db.scalar(select(func.count(Encounter.id)).where(
+        Encounter.department_id == d.id, Encounter.status == EncounterStatus.ADMITTED))
+    return {
+        "id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active,
+        "bed_count": d.bed_count, "readmission_cost": d.readmission_cost,
+        "avg_readmission_los": d.avg_readmission_los, "occupied_beds": occupied,
+        "patients": db.scalar(select(func.count(func.distinct(Encounter.patient_id)))
+                              .where(Encounter.department_id == d.id)),
+        "staff": db.scalar(select(func.count(User.id)).where(User.department_id == d.id)),
+    }
 
 
 @router.get("/api/departments")
-def list_departments(db: Session = Depends(get_db), _: User = Depends(require_role(*STAFF))):
-    out = []
-    for d in db.scalars(select(Department).order_by(Department.name)):
-        out.append({
-            "id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active,
-            "patients": db.scalar(select(func.count(func.distinct(Encounter.patient_id)))
-                                  .where(Encounter.department_id == d.id)),
-            "staff": db.scalar(select(func.count(User.id)).where(User.department_id == d.id)),
-        })
-    return out
+def list_departments(db: Session = Depends(get_db),
+                     _: User = Depends(require_role(*STAFF, Role.FRONT_DESK))):
+    return [_dept_out(db, d) for d in db.scalars(select(Department).order_by(Department.name))]
 
 
 @router.post("/api/departments", status_code=201)
@@ -97,12 +106,14 @@ def create_department(body: DepartmentIn, db: Session = Depends(get_db),
                       user: User = Depends(ADMIN)):
     if db.scalar(select(Department).where(func.lower(Department.name) == body.name.lower())):
         raise HTTPException(409, {"code": "duplicate", "message": "Department already exists"})
-    d = Department(name=body.name.strip(), description=body.description, is_active=body.is_active)
+    d = Department(name=body.name.strip(), description=body.description, is_active=body.is_active,
+                   bed_count=body.bed_count, readmission_cost=body.readmission_cost,
+                   avg_readmission_los=body.avg_readmission_los)
     db.add(d)
     db.flush()
     audit_chain.record(db, user, "department.create", "department", d.id, body.model_dump())
     db.commit()
-    return {"id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active}
+    return _dept_out(db, d)
 
 
 @router.put("/api/departments/{dept_id}")
@@ -115,12 +126,16 @@ def update_department(dept_id: int, body: DepartmentIn, db: Session = Depends(ge
                                                Department.id != dept_id))
     if clash:
         raise HTTPException(409, {"code": "duplicate", "message": "Department name in use"})
-    before = {"name": d.name, "description": d.description, "is_active": d.is_active}
+    before = {"name": d.name, "description": d.description, "is_active": d.is_active,
+              "bed_count": d.bed_count, "readmission_cost": d.readmission_cost,
+              "avg_readmission_los": d.avg_readmission_los}
     d.name, d.description, d.is_active = body.name.strip(), body.description, body.is_active
+    d.bed_count, d.readmission_cost = body.bed_count, body.readmission_cost
+    d.avg_readmission_los = body.avg_readmission_los
     audit_chain.record(db, user, "department.update", "department", d.id,
                        {"before": before, "after": body.model_dump()})
     db.commit()
-    return {"id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active}
+    return _dept_out(db, d)
 
 
 # ------------------------------------------------------------------ users
@@ -267,7 +282,9 @@ REQUIRED = ["mrn", "full_name", "department", "age", "gender", "admission_type_i
             "num_medications", "number_outpatient", "number_emergency", "number_inpatient",
             "diag_1", "number_diagnoses"]
 OPTIONAL = ["preferred_language", "diag_2", "diag_3", "max_glu_serum", "A1Cresult", "change",
-            "diabetesMed", "insulin", "is_synthetic"]
+            "diabetesMed", "insulin", "is_synthetic", "doctor_username", "coordinator_username",
+            "ward", "bed_number"]
+FRONT_DESK = require_role(Role.FRONT_DESK)
 INT_COLS = ["admission_type_id", "admission_source_id", "time_in_hospital",
             "num_lab_procedures", "num_procedures", "num_medications", "number_outpatient",
             "number_emergency", "number_inpatient", "number_diagnoses"]
@@ -279,13 +296,14 @@ TEMPLATE_ROW = {
     "number_inpatient": "1", "diag_1": "428", "number_diagnoses": "8",
     "preferred_language": "en", "diag_2": "250.02", "diag_3": "401", "max_glu_serum": "",
     "A1Cresult": ">7", "change": "Ch", "diabetesMed": "Yes", "insulin": "Steady",
-    "is_synthetic": "true",
+    "is_synthetic": "true", "doctor_username": "drrao", "coordinator_username": "coordanita",
+    "ward": "Ward 3", "bed_number": "12",
 }
 AGE_RE = re.compile(r"^\[\d{1,2}0-\d{2,3}\)$")
 
 
 @router.get("/api/patients/import/template", response_class=PlainTextResponse)
-def import_template(_: User = Depends(ADMIN)):
+def import_template(_: User = Depends(FRONT_DESK)):
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=REQUIRED + OPTIONAL)
     w.writeheader()
@@ -319,15 +337,28 @@ def _validate(row: dict, depts: dict, seen: set, db: Session) -> tuple[dict | No
     if mrn in seen:
         errs.append("duplicate mrn in file")
     elif db.scalar(select(Patient).where(Patient.mrn == mrn)):
-        errs.append("mrn already exists")
+        errs.append("mrn already exists (use Admit for a returning patient)")
     seen.add(mrn)
     clean["_dept"] = dept
+    for col, role, label in (("doctor_username", Role.CLINICIAN, "doctor"),
+                             ("coordinator_username", Role.COORDINATOR, "care coordinator")):
+        uname = (clean.get(col) or "").lower()
+        clean[f"_{col}"] = None
+        if uname:
+            u = db.scalar(select(User).where(func.lower(User.username) == uname))
+            if not u or u.role != role or not u.is_active:
+                errs.append(f"{col} '{uname}' is not an active {label}")
+            elif dept and u.department_id and u.department_id != dept.id:
+                errs.append(f"{label} '{uname}' works in another department")
+            else:
+                clean[f"_{col}"] = u
     return (None if errs else clean), errs
 
 
 @router.post("/api/patients/import")
-async def import_csv(file: UploadFile = File(...), score: bool = Query(True),
-                     db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
+async def import_csv(file: UploadFile = File(...), score: bool = Query(False),
+                     db: Session = Depends(get_db), admin: User = Depends(FRONT_DESK)):
+    """Front Desk bulk intake. Risk is scored later by the doctor's Evaluate (score=false)."""
     raw = await file.read()
     if len(raw) > 2_000_000:
         raise HTTPException(413, {"code": "too_large", "message": "File larger than 2 MB"})
@@ -356,7 +387,11 @@ async def import_csv(file: UploadFile = File(...), score: bool = Query(True),
                     is_synthetic=synthetic)
         db.add(p)
         db.flush()
+        doc, coord = clean["_doctor_username"], clean["_coordinator_username"]
         enc = Encounter(patient_id=p.id, department_id=clean["_dept"].id, is_synthetic=synthetic,
+                        attending_clinician_id=doc.id if doc else None,
+                        assigned_coordinator_id=coord.id if coord else None,
+                        ward=clean.get("ward") or None, bed_number=clean.get("bed_number") or None,
                         **{c: (clean.get(c) or None) for c in
                            ["age", "gender", "diag_1", "diag_2", "diag_3", "max_glu_serum",
                             "A1Cresult", "change", "diabetesMed", "insulin"]},

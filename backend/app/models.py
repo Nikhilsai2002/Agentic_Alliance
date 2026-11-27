@@ -18,6 +18,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     TypeDecorator,
@@ -58,7 +59,10 @@ def _enum(e: type[enum.Enum]) -> Enum:
 
 # ------------------------------------------------------------------ enums
 class Role(enum.StrEnum):
+    """Five roles. "clinician" is shown as Doctor in the UI."""
+
     ADMIN = "admin"
+    FRONT_DESK = "front_desk"
     CLINICIAN = "clinician"
     COORDINATOR = "coordinator"
     LEADER = "leader"
@@ -148,6 +152,10 @@ class Department(Base):
     name: Mapped[str] = mapped_column(String(80), unique=True)
     description: Mapped[str | None] = mapped_column(String(300))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Capacity and cost assumptions used by Leadership's bed/cost estimator
+    bed_count: Mapped[int | None] = mapped_column(Integer)
+    readmission_cost: Mapped[float | None] = mapped_column(Float)  # per readmission, INR
+    avg_readmission_los: Mapped[float | None] = mapped_column(Float)  # days
 
 
 class User(Base):
@@ -196,6 +204,17 @@ class Encounter(Base):
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
     encounter_code: Mapped[str | None] = mapped_column(String(20), unique=True)  # ENC1024
     attending_clinician_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    assigned_coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    ward: Mapped[str | None] = mapped_column(String(40))
+    bed_number: Mapped[str | None] = mapped_column(String(20))
+    discharge_disposition: Mapped[str | None] = mapped_column(String(60))
+    # 30-day readmission intake (Front Desk)
+    is_readmission: Mapped[bool] = mapped_column(Boolean, default=False)
+    readmission_of_id: Mapped[int | None] = mapped_column(ForeignKey("encounters.id"))
+    high_priority: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Doctor's on-demand "Evaluate for discharge"
+    evaluated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    evaluated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     source_encounter_ref: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[EncounterStatus] = mapped_column(
         _enum(EncounterStatus), default=EncounterStatus.ADMITTED)
@@ -263,6 +282,17 @@ class CarePlan(Base):
     clinician_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     clinician_comments: Mapped[str | None] = mapped_column(Text)
     approved_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    # What the rules/AI suggested (for the clinician agreement metric)
+    suggested_actions_json: Mapped[list | None] = mapped_column(JSON)
+    approved_with_changes: Mapped[bool | None] = mapped_column(Boolean)
+    # Plain-language discharge guide: AI draft, then the doctor's approved text
+    guide_text: Mapped[str | None] = mapped_column(Text)
+    guide_language: Mapped[str] = mapped_column(String(8), default="en")
+    guide_ai_drafted: Mapped[bool] = mapped_column(Boolean, default=False)
+    translations_json: Mapped[dict | None] = mapped_column(JSON)  # {lang: text}
+    report_summary: Mapped[str | None] = mapped_column(Text)  # AI summary of uploaded reports
+    citations_json: Mapped[list | None] = mapped_column(JSON)  # guideline passages used
+    llm_model: Mapped[str | None] = mapped_column(String(60))  # None = rules only
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
 
@@ -280,6 +310,7 @@ class Intervention(Base):
     due_offset_days: Mapped[int] = mapped_column(Integer, default=2)  # days after discharge
     assigned_coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     due_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime, index=True)
+    scheduled_for: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)  # "Scheduled" step
     status: Mapped[InterventionStatus] = mapped_column(
         _enum(InterventionStatus), default=InterventionStatus.AWAITING_APPROVAL, index=True)
     completed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
@@ -533,6 +564,54 @@ class SimClock(Base):
     offset_seconds: Mapped[float] = mapped_column(Float, default=0)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class ClinicalReport(Base):
+    """Lab report or clinical note uploaded by Front Desk (PDF or text). Text is extracted
+    and split into passages for retrieval."""
+
+    __tablename__ = "clinical_reports"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    encounter_id: Mapped[int | None] = mapped_column(ForeignKey("encounters.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="lab")  # lab | clinical_note | other
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(80))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    text: Mapped[str | None] = mapped_column(Text)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class GuidelineDoc(Base):
+    """Hospital protocol/guideline uploaded by Admin; the AI may only cite these."""
+
+    __tablename__ = "guideline_docs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(80))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    text: Mapped[str | None] = mapped_column(Text)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class KnowledgeChunk(Base):
+    """Searchable passage from a guideline or a patient's report."""
+
+    __tablename__ = "knowledge_chunks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_type: Mapped[str] = mapped_column(String(20), index=True)  # guideline | report
+    source_id: Mapped[int] = mapped_column(Integer, index=True)
+    patient_id: Mapped[int | None] = mapped_column(Integer, index=True)  # reports only
+    idx: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
 
 
 class EmailLog(Base):

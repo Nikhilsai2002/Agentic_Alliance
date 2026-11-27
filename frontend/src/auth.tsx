@@ -1,7 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "./api";
 
-export type Role = "admin" | "clinician" | "coordinator" | "leader";
+export type Role = "admin" | "front_desk" | "clinician" | "coordinator" | "leader";
+
+export const ROLE_LABEL: Record<Role, string> = {
+  admin: "Admin", front_desk: "Front Desk", clinician: "Doctor", coordinator: "Care coordinator", leader: "Leadership",
+};
 export interface User {
   id: number;
   email: string;

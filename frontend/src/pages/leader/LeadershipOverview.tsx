@@ -1,6 +1,7 @@
 import { useApi } from "../../api";
 import { BarChart, ErrorBox, Kpi, KpiRow, Loading, PageHeader, PairedBarChart, RiskBadge, Section } from "../../components/ui";
 import { num, pct } from "../../format";
+import { LeadershipExtras } from "./LeadershipExtras";
 import type { Band } from "../../types";
 
 interface Lead {
@@ -31,6 +32,7 @@ export function LeadershipOverview() {
         <Kpi label="Overdue interventions" value={num(iv.overdue)} tone={iv.overdue ? "alert" : undefined} to="#interventions" />
         <Kpi label="Escalations acknowledged in SLA" value={`${data.escalations.acknowledged_within_sla}/${data.escalations.total}`} to="/escalations" />
       </KpiRow>
+      <LeadershipExtras />
 
       <div className="grid-2">
         <Section title="Verified readmission rate by department" id="dept-rates" tour="dept-rates">

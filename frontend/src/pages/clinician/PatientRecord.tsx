@@ -6,25 +6,32 @@ import {
   Dialog, Empty, ErrorBox, Field, Loading, PageHeader, RiskBadge, Section, StatusChip, Synthetic, Tabs, useToast,
 } from "../../components/ui";
 import { date, dateTime, OUTCOMES, pct, READINESS, REASONS, titleCase } from "../../format";
-import type { Driver, EncounterDetail, Plan } from "../../types";
+import { ReportsPanel } from "../../components/reports";
+import type { Driver, EncounterDetail, FrontDeskRecord, Plan } from "../../types";
 import { EscalationCard } from "../Escalations";
+import { FrontDeskRecordView } from "../frontdesk/FrontDeskRecord";
+import { DoctorWorkspace } from "./DoctorWorkspace";
 
 type Reload = () => void;
 
 export function PatientRecord() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") ?? "overview";
-  const { data, error, loading, reload } = useApi<EncounterDetail>(`/api/encounters/${id}`);
+  const { data, error, loading, reload } = useApi<EncounterDetail | FrontDeskRecord>(`/api/encounters/${id}`);
   const { user } = useAuth();
-  const clinical = user?.role === "clinician" || user?.role === "admin";
+  const doctor = user?.role === "clinician";
+  const clinical = doctor || user?.role === "admin";
+  const tab = params.get("tab") ?? (doctor ? "discharge" : "overview");
 
   if (loading && !data) return <Loading label="Loading patient record…" />;
   if (error || !data) return <ErrorBox message={error ?? "Not found"} onRetry={reload} />;
-  const d = data;
+  if (data.view === "front_desk") return <FrontDeskRecordView d={data as FrontDeskRecord} reload={reload} />;
+  const d = data as EncounterDetail;
 
   const tabs = [
+    { id: "discharge", label: "Discharge review" },
     { id: "overview", label: "Overview" },
+    { id: "reports", label: "Reports", count: d.reports.length },
     { id: "demographics", label: "Demographics" },
     { id: "history", label: "Medical history" },
     { id: "encounters", label: "Encounters", count: d.encounters.length },
@@ -42,19 +49,26 @@ export function PatientRecord() {
         title={d.patient.full_name}
         subtitle={<>{d.patient.mrn} · {d.encounter_code} · {d.department.name} · {d.patient.sex}, {d.patient.age_band} · LOS {d.length_of_stay ?? "—"} days · Attending: {d.attending ?? "—"} {d.is_synthetic && <Synthetic />}</>}
         actions={<div className="row">
+          {d.is_readmission && <span className="badge band-high">30-day readmission</span>}
           <RiskBadge band={d.risk?.band} probability={d.risk?.probability} />
           <StatusChip status={d.readiness} label={d.readiness_label} />
           <StatusChip status={d.status} />
           {user?.role === "coordinator" && d.status === "DISCHARGED" && <Link className="btn primary small" to={`/care/${d.id}`}>Open care plan</Link>}
         </div>} />
       <Tabs tabs={tabs} active={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
+      {tab === "discharge" && <DoctorWorkspace d={d} reload={reload} canAct={doctor} />}
+      {tab === "reports" && (
+        <Section title="Clinical reports">
+          <ReportsPanel patientId={d.patient.id} reports={d.reports} canUpload={false} onChange={reload} />
+        </Section>
+      )}
       {tab === "overview" && <Overview d={d} clinical={clinical} reload={reload} go={(t) => setParams({ tab: t })} />}
       {tab === "demographics" && <Demographics d={d} />}
       {tab === "history" && <History d={d} />}
       {tab === "encounters" && <Encounters d={d} />}
       {tab === "risk" && <Risk d={d} clinical={clinical} reload={reload} />}
       {tab === "xai" && <Xai d={d} />}
-      {tab === "plan" && <PlanTab d={d} clinical={clinical} reload={reload} />}
+      {tab === "plan" && <PlanTab d={d} clinical={false} reload={reload} />}
       {tab === "review" && <Review d={d} clinical={clinical} reload={reload} />}
       {tab === "followups" && <FollowUps d={d} clinical={clinical} reload={reload} />}
       {tab === "summary" && <Summary d={d} />}

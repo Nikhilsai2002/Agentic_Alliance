@@ -20,7 +20,12 @@ CATALOGUE: dict[str, tuple[str, int]] = {
     "patient_education": ("Patient education on warning signs and medicines", 1),
     "standard_instructions": ("Standard discharge instructions", 0),
     "routine_follow_up": ("Routine follow-up", 14),
+    # Only added when the AI cites an uploaded hospital protocol (never by the rules alone)
+    "pharmacist_call_48h": ("48-hour pharmacist call to review medicines", 2),
+    "home_nurse_visit": ("Home nurse visit", 3),
+    "lab_check_7d": ("7-day lab check", 7),
 }
+PROTOCOL_ONLY = {"pharmacist_call_48h", "home_nurse_visit", "lab_check_7d"}
 
 BY_BAND = {
     "HIGH": ["medication_reconciliation", "follow_up_call_48h", "follow_up_appointment",

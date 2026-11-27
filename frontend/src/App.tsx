@@ -6,14 +6,17 @@ import type { Health } from "./api";
 import { api, useApi } from "./api";
 import { NewAdmissionPage } from "./pages/NewAdmission";
 import { TimeMachinePage } from "./pages/admin/TimeMachine";
-import { AuthProvider, useAuth, type Role } from "./auth";
+import { AuthProvider, ROLE_LABEL, useAuth, type Role } from "./auth";
+import { AiGovernancePage } from "./pages/admin/AiGovernance";
+import { StaffPerformancePage } from "./pages/admin/StaffPerformance";
+import { DoctorDashboard, DoctorQueue } from "./pages/clinician/DoctorQueue";
+import { FrontDeskDashboard } from "./pages/frontdesk/FrontDeskDashboard";
 import { ServerGate } from "./components/ServerGate";
 import { ToastProvider } from "./components/ui";
 import { AdminDashboard } from "./pages/admin/AdminDashboard";
 import { AuditHistoryPage } from "./pages/admin/AuditHistory";
 import { DepartmentsPage } from "./pages/admin/Departments";
 import { UsersPage } from "./pages/admin/Users";
-import { ClinicianDashboard } from "./pages/clinician/ClinicianDashboard";
 import { PatientRecord } from "./pages/clinician/PatientRecord";
 import { ReviewQueue } from "./pages/clinician/ReviewQueue";
 import { CarePlanPage } from "./pages/coordinator/CarePlan";
@@ -25,36 +28,39 @@ import { ModelPerformance } from "./pages/leader/ModelPerformance";
 import { ChangePasswordPage } from "./pages/ChangePassword";
 import { LoginPage } from "./pages/Login";
 import { PatientsPage } from "./pages/Patients";
-import { ThresholdTunerPage } from "./pages/ThresholdTuner";
 
 interface NavItem { to: string; label: string }
 const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[] }[] }> = {
   admin: { home: "/admin", groups: [
-    { title: "Administration", items: [
-      { to: "/admin", label: "Dashboard" }, { to: "/admin/departments", label: "Departments" },
-      { to: "/admin/users", label: "Users and roles" }, { to: "/patients", label: "Patients and import" },
-      { to: "/admissions/new", label: "New admission" }, { to: "/admin/audit", label: "Audit history" }] },
+    { title: "Hospital", items: [
+      { to: "/admin", label: "Overview" }, { to: "/admin/performance", label: "Staff performance" },
+      { to: "/patients", label: "Patients" }] },
+    { title: "Governance", items: [
+      { to: "/admin/users", label: "Users and roles" }, { to: "/admin/departments", label: "Departments and beds" },
+      { to: "/admin/ai", label: "AI Governance" }, { to: "/admin/audit", label: "Audit and predictions" }] },
     { title: "System", items: [{ to: "/admin/time-machine", label: "Time Machine" }, { to: "/status", label: "System status" }] },
   ] },
-  clinician: { home: "/clinician", groups: [
+  front_desk: { home: "/front-desk", groups: [
+    { title: "Front desk", items: [
+      { to: "/front-desk", label: "Dashboard" }, { to: "/admissions/new", label: "Admit patient" },
+      { to: "/patients", label: "Patients and reports" }] },
+  ] },
+  clinician: { home: "/doctor", groups: [
     { title: "Clinical", items: [
-      { to: "/clinician", label: "Dashboard" }, { to: "/admissions/new", label: "New admission" },
-      { to: "/reviews", label: "Review queue" }, { to: "/patients", label: "Patients" },
-      { to: "/escalations", label: "Escalations" }] },
+      { to: "/doctor", label: "Dashboard" }, { to: "/doctor/queue", label: "My patients" },
+      { to: "/escalations", label: "Escalations" }, { to: "/patients", label: "All patients" }] },
   ] },
   coordinator: { home: "/coordinator", groups: [
     { title: "Care coordination", items: [
       { to: "/coordinator", label: "Dashboard" }, { to: "/worklist", label: "Worklist" },
-      { to: "/escalations", label: "Escalations" }, { to: "/patients", label: "Patients" }] },
+      { to: "/escalations", label: "Escalations" }] },
   ] },
   leader: { home: "/leadership", groups: [
     { title: "Performance", items: [
       { to: "/leadership", label: "Overview" }, { to: "/model", label: "Model performance" },
-      { to: "/tuner", label: "Threshold tuner" }, { to: "/escalations", label: "Escalations" }] },
+      { to: "/escalations", label: "Escalations" }] },
   ] },
 };
-
-const ROLE_LABEL: Record<Role, string> = { admin: "Admin", clinician: "Clinician", coordinator: "Care coordinator", leader: "Leadership" };
 
 /** Live banner while the Time Machine has moved the clock (refreshes on change and every minute). */
 function SimulatedTimeBanner({ health }: { health: Health }) {
@@ -151,7 +157,7 @@ function Shell({ health }: { health: Health }) {
 
   if (loading) return null;
   const nav = user ? NAV[user.role] : null;
-  const all: Role[] = ["admin", "clinician", "coordinator", "leader"];
+  const all: Role[] = ["admin", "front_desk", "clinician", "coordinator", "leader"];
 
   return (
     <>
@@ -199,10 +205,15 @@ function Shell({ health }: { health: Health }) {
               <Route path="/admin/users" element={<Guard roles={["admin"]}><UsersPage /></Guard>} />
               <Route path="/admin/audit" element={<Guard roles={["admin"]}><AuditHistoryPage /></Guard>} />
               <Route path="/admin/time-machine" element={<Guard roles={["admin"]}><TimeMachinePage /></Guard>} />
-              <Route path="/admissions/new" element={<Guard roles={["admin", "clinician"]}><NewAdmissionPage /></Guard>} />
-              <Route path="/clinician" element={<Guard roles={["clinician", "admin"]}><ClinicianDashboard /></Guard>} />
+              <Route path="/admin/performance" element={<Guard roles={["admin"]}><StaffPerformancePage /></Guard>} />
+              <Route path="/admin/ai" element={<Guard roles={["admin"]}><AiGovernancePage /></Guard>} />
+              <Route path="/front-desk" element={<Guard roles={["front_desk"]}><FrontDeskDashboard /></Guard>} />
+              <Route path="/admissions/new" element={<Guard roles={["front_desk"]}><NewAdmissionPage /></Guard>} />
+              <Route path="/doctor" element={<Guard roles={["clinician", "admin"]}><DoctorDashboard /></Guard>} />
+              <Route path="/doctor/queue" element={<Guard roles={["clinician", "admin"]}><DoctorQueue /></Guard>} />
+              <Route path="/clinician" element={<Navigate to="/doctor" replace />} />
               <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
-              <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator"]}><PatientsPage /></Guard>} />
+              <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator", "front_desk"]}><PatientsPage /></Guard>} />
               <Route path="/patients/:id" element={<Guard roles={all}><PatientRecord /></Guard>} />
               <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator", "leader"]}><EscalationsPage /></Guard>} />
               <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
@@ -210,7 +221,7 @@ function Shell({ health }: { health: Health }) {
               <Route path="/care/:id" element={<Guard roles={["coordinator", "admin", "clinician"]}><CarePlanPage /></Guard>} />
               <Route path="/leadership" element={<Guard roles={["leader", "admin"]}><LeadershipOverview /></Guard>} />
               <Route path="/model" element={<Guard roles={["leader", "admin", "clinician", "coordinator"]}><ModelPerformance /></Guard>} />
-              <Route path="/tuner" element={<Guard roles={["leader", "admin", "coordinator"]}><ThresholdTunerPage /></Guard>} />
+              <Route path="/tuner" element={<Navigate to="/admin/ai?tab=thresholds" replace />} />
               <Route path="/status" element={<StatusPage health={health} />} />
               <Route path="/account/password" element={<ChangePasswordPage />} />
               <Route path="*" element={<div className="empty"><strong>Page not found.</strong></div>} />

@@ -19,7 +19,7 @@ from app.models import EmailLog, Role, User
 from app.security import hash_password, verify_password
 from app.services import mailer
 
-ROLE_LABEL = {Role.ADMIN: "Admin", Role.CLINICIAN: "Clinician",
+ROLE_LABEL = {Role.ADMIN: "Admin", Role.FRONT_DESK: "Front Desk", Role.CLINICIAN: "Doctor",
               Role.COORDINATOR: "Care coordinator", Role.LEADER: "Leadership"}
 _HTML_TEMPLATE = Template(
     (Path(__file__).resolve().parent.parent / "templates" / "credentials_email.html")

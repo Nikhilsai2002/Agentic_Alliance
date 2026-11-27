@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, errorText, useApi } from "../api";
 import { useAuth } from "../auth";
 import { EncounterTable } from "../components/tables";
+import { IntakeTable } from "./frontdesk/FrontDeskDashboard";
 import { ErrorBox, Loading, PageHeader, Section, useToast } from "../components/ui";
 import type { Department, EncounterSummary, Paged } from "../types";
 
@@ -19,11 +20,12 @@ const READINESS_OPTIONS: [string, string][] = [
 const PLAN_OPTIONS: [string, string][] = [
   ["", "All"], ["PENDING", "Awaiting review"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["NONE", "No plan yet"],
 ];
-const FILTER_KEYS = ["search", "status", "band", "department_id", "readiness", "plan_status"] as const;
+const FILTER_KEYS = ["search", "status", "band", "department_id", "readiness", "plan_status", "unassigned"] as const;
 
 /** Filters live in the URL, so dashboard KPI cards can link straight to a filtered list. */
 export function PatientsPage() {
   const { user } = useAuth();
+  const fd = user?.role === "front_desk";
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(k) ?? "";
   const page = Number(params.get("page") ?? "1") || 1;
@@ -52,8 +54,8 @@ export function PatientsPage() {
   return (
     <>
       <PageHeader title="Patients" subtitle="Every encounter you can access, highest predicted risk first. Select a row to open the full patient record."
-                  actions={(user?.role === "admin" || user?.role === "clinician") && <Link className="btn primary" to="/admissions/new">+ New admission</Link>} />
-      {user?.role === "admin" && <ImportCard onDone={reload} />}
+                  actions={user?.role === "front_desk" && <Link className="btn primary" to="/admissions/new">+ Admit patient</Link>} />
+      {user?.role === "front_desk" && <ImportCard onDone={reload} />}
       <Section title={data ? `${data.total} encounters` : "Encounters"}
                actions={active.length > 0 && <button className="btn small" onClick={() => { setSearch(""); setParams({}, { replace: true }); }}>Clear all filters</button>}>
         <form className="filters" data-tour="patient-filters" onSubmit={(e) => { e.preventDefault(); setFilter("search", search.trim()); }}>
@@ -65,21 +67,30 @@ export function PatientsPage() {
               <option value="">All</option><option value="ADMITTED">Admitted</option><option value="DISCHARGED">Discharged</option>
             </select>
           </label>
-          <label className="field"><span>Risk</span>
-            <select value={get("band")} onChange={(e) => setFilter("band", e.target.value)}>
-              <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
-            </select>
-          </label>
-          <label className="field"><span>Discharge readiness</span>
-            <select value={get("readiness")} onChange={(e) => setFilter("readiness", e.target.value)}>
-              {READINESS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Plan</span>
-            <select value={get("plan_status")} onChange={(e) => setFilter("plan_status", e.target.value)}>
-              {PLAN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
+          {fd ? (
+            <label className="check" style={{ alignSelf: "center" }}>
+              <input type="checkbox" checked={get("unassigned") === "true"} onChange={(e) => setFilter("unassigned", e.target.checked ? "true" : "")} />
+              Waiting for a doctor only
+            </label>
+          ) : (
+            <>
+              <label className="field"><span>Risk</span>
+                <select value={get("band")} onChange={(e) => setFilter("band", e.target.value)}>
+                  <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
+                </select>
+              </label>
+              <label className="field"><span>Discharge readiness</span>
+                <select value={get("readiness")} onChange={(e) => setFilter("readiness", e.target.value)}>
+                  {READINESS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+              <label className="field"><span>Plan</span>
+                <select value={get("plan_status")} onChange={(e) => setFilter("plan_status", e.target.value)}>
+                  {PLAN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+            </>
+          )}
           <label className="field"><span>Department</span>
             <select value={get("department_id")} onChange={(e) => setFilter("department_id", e.target.value)}>
               <option value="">All</option>
@@ -90,10 +101,10 @@ export function PatientsPage() {
         </form>
         {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : (
           <>
-            <EncounterTable rows={data!.items}
+            {fd ? <IntakeTable rows={data!.items} empty={active.length ? "No patients match these filters." : "No patients yet. Use + Admit patient or import a CSV."} /> : <EncounterTable rows={data!.items}
                             empty={active.length ? "No patients match these filters." : (user?.role === "admin" || user?.role === "clinician")
                               ? "No patients yet. Use + New admission (or import a CSV) to add the first one."
-                              : "No patients yet. Clinicians and admins add patients."} />
+                              : "No patients yet. Front Desk admits patients."} />}
             <div className="row" style={{ marginTop: 12 }}>
               <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
               <span className="muted">Page {page} of {pages}</span>
@@ -121,7 +132,7 @@ function ImportCard({ onDone }: { onDone: () => void }) {
     try {
       const fd = new FormData();
       fd.append("file", f);
-      const r = await api<ImportResult>("/api/patients/import?score=true", { method: "POST", body: fd });
+      const r = await api<ImportResult>("/api/patients/import", { method: "POST", body: fd });
       setResult(r);
       toast("ok", `${r.accepted} rows imported`);
       onDone();
@@ -134,7 +145,7 @@ function ImportCard({ onDone }: { onDone: () => void }) {
 
   return (
     <Section title="Import patients from CSV" tour="import" actions={<a className="btn small" href="/api/patients/import/template" download>Download template</a>}>
-      <p className="muted">Each row creates a patient and an admitted encounter, scored by the model. Rows with problems are rejected with their row number; good rows are still imported. Mark real data <code>is_synthetic=false</code> only if you are authorised to use it.</p>
+      <p className="muted">Each row registers a patient and opens an admission. Optional columns <code>doctor_username</code>, <code>coordinator_username</code>, <code>ward</code> and <code>bed_number</code> route it straight away. Rows with problems are listed with their row number; good rows are still imported. Risk is scored later, when the doctor evaluates the patient.</p>
       <div className="row" style={{ marginTop: 8 }}>
         <input ref={fileRef} type="file" accept=".csv,text/csv" aria-label="CSV file" />
         <button className="btn primary" onClick={upload} disabled={busy}>{busy ? "Importing…" : "Import"}</button>

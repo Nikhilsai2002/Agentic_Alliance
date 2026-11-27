@@ -59,10 +59,27 @@ def current(db: Session) -> dict:
     return cfg
 
 
-def build(mode: str, high_top_fraction: float, medium_next_fraction: float) -> dict:
+def build(mode: str, high_top_fraction: float, medium_next_fraction: float,
+          fixed_high: float | None = None, fixed_medium: float | None = None) -> dict:
     cfg = {"mode": mode, "high_top_fraction": high_top_fraction,
            "medium_next_fraction": medium_next_fraction}
     if mode == "percentile":
         cfg["high_cutoff"] = cutoff_for_top_fraction(high_top_fraction)
         cfg["medium_cutoff"] = cutoff_for_top_fraction(high_top_fraction + medium_next_fraction)
+    elif fixed_high is not None and fixed_medium is not None:
+        cfg["fixed_alternative"] = {"high_cutoff": fixed_high, "medium_cutoff": fixed_medium}
     return cfg
+
+
+OPS_KEY = "operations"
+OPS_DEFAULTS = {
+    "overdue_alert_hours": 48,          # overdue follow-ups escalate to Leadership after this
+    "assumed_risk_reduction": 0.20,     # estimator assumption, labelled as such
+    "default_readmission_cost": 150000.0,  # INR, used when a department has none
+    "default_readmission_los": 5.0,     # days, used when a department has none
+}
+
+
+def operations(db: Session) -> dict:
+    row = db.get(AppSetting, OPS_KEY)
+    return {**OPS_DEFAULTS, **(row.value_json if row else {})}

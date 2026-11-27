@@ -27,7 +27,35 @@ export interface EncounterSummary {
   risk: RiskBrief | null;
   plan_status: string | null;
   is_synthetic: boolean;
+  ward: string | null;
+  bed_number: string | null;
+  discharge_disposition: string | null;
+  attending_id: number | null;
+  coordinator: string | null;
+  coordinator_id: number | null;
+  is_readmission: boolean;
+  high_priority: boolean;
+  readmission_of_id: number | null;
+  evaluated_at: string | null;
+  doctor_status: "AWAITING_EVALUATION" | "READY_FOR_REVIEW" | "HELD" | "APPROVED" | "PLAN_DECIDED";
 }
+
+export interface Report {
+  id: number;
+  patient_id: number;
+  encounter_id: number | null;
+  kind: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  indexed: boolean;
+  passages: number;
+  uploaded_by: string | null;
+  created_at: string;
+  preview: string;
+}
+
+export interface Citation { tag: string; title: string; passage: number; text: string }
 
 export interface Intervention {
   id: number;
@@ -38,6 +66,8 @@ export interface Intervention {
   rationale: string | null;
   due_offset_days: number;
   due_at: string | null;
+  scheduled_for: string | null;
+  hours_to_due: number | null;
   status: string;
   display_status: string;
   display_label: string;
@@ -58,6 +88,13 @@ export interface Plan {
   approved_at: string | null;
   created_at: string;
   interventions: Intervention[];
+  guide_text: string | null;
+  guide_ai_drafted: boolean;
+  translations: Record<string, { text: string; machine: boolean; model: string; at: string }>;
+  report_summary: string | null;
+  citations: Citation[];
+  llm_model: string | null;
+  approved_with_changes: boolean | null;
 }
 
 export interface Driver {
@@ -136,9 +173,13 @@ export interface EncounterDetail extends EncounterSummary {
   follow_ups: FollowUp[];
   escalations: Escalation[];
   outcome: { status: string; verified_by: string | null; verified_at: string | null; is_simulated: boolean } | null;
+  reports: Report[];
+  view: "clinical" | "front_desk";
   discharge_summary: {
     status: string;
     note: string;
+    guide_text: string | null;
+    guide_approved: boolean;
     sections: { your_stay: string; your_medicines: string; follow_up: string[]; warning_signs: string[]; emergency: string };
     medication_flags: string[];
   };
@@ -146,6 +187,7 @@ export interface EncounterDetail extends EncounterSummary {
 
 export interface WorklistRow extends EncounterSummary {
   next_due: string | null;
+  next_due_hours: number | null;
   pending_tasks: number;
   overdue_tasks: number;
   completed_tasks: number;
@@ -161,7 +203,21 @@ export interface Department {
   is_active: boolean;
   patients: number;
   staff: number;
+  bed_count: number | null;
+  readmission_cost: number | null;
+  avg_readmission_los: number | null;
+  occupied_beds: number;
 }
+
+/** Front Desk view of a patient record (no risk or clinical plan). */
+export interface FrontDeskRecord extends EncounterSummary {
+  view: "front_desk";
+  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean };
+  encounters: { id: number; encounter_code: string | null; department: string; status: string; admitted_at: string; discharged_at: string | null; is_readmission: boolean; current: boolean }[];
+  reports: Report[];
+}
+
+export interface StaffOption { id: number; full_name: string; username: string; department: string }
 
 export interface StaffUser {
   id: number;
@@ -172,7 +228,7 @@ export interface StaffUser {
   password_status: "temporary" | "set";
   temporary_password_expired: boolean;
   full_name: string;
-  role: "admin" | "clinician" | "coordinator" | "leader";
+  role: "admin" | "front_desk" | "clinician" | "coordinator" | "leader";
   department_id: number | null;
   department: string;
   is_senior: boolean;

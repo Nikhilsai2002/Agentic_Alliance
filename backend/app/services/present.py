@@ -11,14 +11,17 @@ from app.ml.explain_path import SCOPE_NOTE
 from app.ml.features import MEDICATION_COLUMNS, icd9_chapter
 from app.models import (
     CarePlan,
+    ClinicalReport,
     ClinicalReview,
     Encounter,
+    EncounterStatus,
     Escalation,
     FollowUpRecord,
     Intervention,
     Outcome,
     Patient,
     Readiness,
+    ReviewStatus,
     RiskPrediction,
     User,
 )
@@ -31,8 +34,8 @@ READINESS_LABELS = {
     Readiness.NOT_FIT_FOR_DISCHARGE: "Not fit for discharge",
 }
 INTERVENTION_LABELS = {
-    "RECOMMENDED": "Recommended", "AWAITING_APPROVAL": "Awaiting clinician approval",
-    "APPROVED": "Approved", "ASSIGNED": "Assigned", "IN_PROGRESS": "In progress",
+    "RECOMMENDED": "Recommended", "AWAITING_APPROVAL": "Awaiting doctor approval",
+    "APPROVED": "Approved", "ASSIGNED": "Pending", "IN_PROGRESS": "Scheduled",
     "COMPLETED": "Completed", "CANCELLED": "Cancelled", "REJECTED": "Rejected",
     "ESCALATED": "Escalated", "OVERDUE": "Overdue",
 }
@@ -62,10 +65,32 @@ def length_of_stay(enc: Encounter) -> int | None:
     return enc.time_in_hospital
 
 
+def doctor_status(enc: Encounter, plan: CarePlan | None) -> str:
+    """Doctor queue state: AWAITING_EVALUATION | READY_FOR_REVIEW | HELD | APPROVED | ..."""
+    if enc.status == EncounterStatus.DISCHARGED:
+        return "APPROVED"
+    if enc.readiness in (Readiness.NOT_FIT_FOR_DISCHARGE, Readiness.DISCHARGE_POSTPONED):
+        return "HELD"
+    if not enc.evaluated_at or not plan:
+        return "AWAITING_EVALUATION"
+    if plan.status == ReviewStatus.PENDING:
+        return "READY_FOR_REVIEW"
+    return "PLAN_DECIDED"
+
+
 def encounter_summary(db: Session, enc: Encounter) -> dict:
     p = enc.patient
     plan = workflow.current_plan(db, enc.id)
     return {
+        "ward": enc.ward, "bed_number": enc.bed_number,
+        "discharge_disposition": enc.discharge_disposition,
+        "attending_id": enc.attending_clinician_id,
+        "coordinator": user_name(db, enc.assigned_coordinator_id),
+        "coordinator_id": enc.assigned_coordinator_id,
+        "is_readmission": enc.is_readmission, "high_priority": enc.high_priority,
+        "readmission_of_id": enc.readmission_of_id,
+        "evaluated_at": iso(enc.evaluated_at),
+        "doctor_status": doctor_status(enc, plan),
         "id": enc.id, "encounter_code": enc.encounter_code,
         "patient": {"id": p.id, "mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
                     "age_band": p.age_band, "is_synthetic": p.is_synthetic},
@@ -88,7 +113,10 @@ def intervention_out(db: Session, iv: Intervention, now=None) -> dict:
         "id": iv.id, "plan_id": iv.plan_id, "encounter_id": iv.encounter_id,
         "intervention_type": iv.intervention_type, "description": iv.description,
         "rationale": iv.rationale, "due_offset_days": iv.due_offset_days,
-        "due_at": iso(iv.due_at), "status": iv.status.value, "display_status": status,
+        "due_at": iso(iv.due_at), "scheduled_for": iso(iv.scheduled_for),
+        "hours_to_due": (round((iv.due_at - (now or clock.now())).total_seconds() / 3600, 1)
+                         if iv.due_at else None),
+        "status": iv.status.value, "display_status": status,
         "display_label": INTERVENTION_LABELS[status], "overdue": status == "OVERDUE",
         "assigned_coordinator_id": iv.assigned_coordinator_id,
         "assigned_coordinator": user_name(db, iv.assigned_coordinator_id),
@@ -107,6 +135,10 @@ def plan_out(db: Session, plan: CarePlan | None) -> dict | None:
         "clinician": user_name(db, plan.clinician_id),
         "clinician_comments": plan.clinician_comments, "approved_at": iso(plan.approved_at),
         "created_at": iso(plan.created_at),
+        "guide_text": plan.guide_text, "guide_ai_drafted": plan.guide_ai_drafted,
+        "translations": plan.translations_json or {},
+        "report_summary": plan.report_summary, "citations": plan.citations_json or [],
+        "llm_model": plan.llm_model, "approved_with_changes": plan.approved_with_changes,
         "interventions": [intervention_out(db, iv, now)
                           for iv in workflow.plan_interventions(db, plan.id)],
     }
@@ -176,6 +208,10 @@ def discharge_summary(db: Session, enc: Encounter) -> dict:
     return {
         "status": "ready" if approved else "awaiting_plan_approval",
         "note": "Generated from approved records only. Clinician must review before use.",
+        # The doctor-approved plain-language guide (AI-drafted then edited), when present
+        "guide_text": plan.guide_text if plan else None,
+        "guide_approved": bool(approved and plan.guide_text),
+        "translations": (plan.translations_json or {}) if plan else {},
         "sections": {
             "your_stay": f"You stayed in hospital for {enc.time_in_hospital or '?'} days "
                          f"({enc.department.name}). Main reason: {group} condition.",
@@ -190,6 +226,39 @@ def discharge_summary(db: Session, enc: Encounter) -> dict:
         },
         "medication_flags": [f["text"] for f in (pred.medication_flags_json or [])] if pred else [],
         "language": "en",
+    }
+
+
+def report_out(r: ClinicalReport, db: Session) -> dict:
+    return {"id": r.id, "patient_id": r.patient_id, "encounter_id": r.encounter_id,
+            "kind": r.kind, "filename": r.filename, "content_type": r.content_type,
+            "size_bytes": r.size_bytes, "indexed": r.chunk_count > 0,
+            "passages": r.chunk_count, "uploaded_by": user_name(db, r.uploaded_by),
+            "created_at": iso(r.created_at),
+            "preview": (r.text or "")[:400]}
+
+
+def front_desk_detail(db: Session, enc: Encounter) -> dict:
+    """Front Desk sees registration, stay, assignment and reports — no risk or plan."""
+    p: Patient = enc.patient
+    others = list(db.scalars(select(Encounter).where(Encounter.patient_id == p.id)
+                             .order_by(Encounter.admitted_at.desc())))
+    summary = encounter_summary(db, enc)
+    summary["risk"] = None
+    return {
+        **summary,
+        "view": "front_desk",
+        "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
+                         "age_band": p.age_band, "preferred_language": p.preferred_language,
+                         "phone": p.phone_e164, "is_synthetic": p.is_synthetic},
+        "encounters": [{"id": e.id, "encounter_code": e.encounter_code,
+                        "department": e.department.name, "status": e.status.value,
+                        "admitted_at": iso(e.admitted_at), "discharged_at": iso(e.discharged_at),
+                        "is_readmission": e.is_readmission, "current": e.id == enc.id}
+                       for e in others],
+        "reports": [report_out(r, db) for r in db.scalars(
+            select(ClinicalReport).where(ClinicalReport.patient_id == p.id)
+            .order_by(ClinicalReport.id.desc()))],
     }
 
 
@@ -253,4 +322,8 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
             "status": outcome.status.value, "verified_by": user_name(db, outcome.verified_by),
             "verified_at": iso(outcome.verified_at), "is_simulated": outcome.is_simulated},
         "discharge_summary": discharge_summary(db, enc),
+        "reports": [report_out(r, db) for r in db.scalars(
+            select(ClinicalReport).where(ClinicalReport.patient_id == p.id)
+            .order_by(ClinicalReport.id.desc()))],
+        "view": "clinical",
     }

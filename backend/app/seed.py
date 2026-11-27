@@ -32,6 +32,8 @@ DEPARTMENTS = {
 DEMO_USERS = [
     ("admin@careguard.demo", "admin", "Admin", "", Role.ADMIN, None, False,
      "seed_admin_password"),
+    ("frontdesk@careguard.demo", "frontdesk", "Front", "Desk", Role.FRONT_DESK, None, False,
+     "seed_admin_password"),
     ("dr.rao@careguard.demo", "drrao", "Dr.", "Rao", Role.CLINICIAN, None, False,
      "seed_clinician_password"),
     ("coord.anita@careguard.demo", "coordanita", "Anita", "", Role.COORDINATOR, None, False,

@@ -63,7 +63,8 @@ def test_threshold_table_matches_independent_recomputation(login):
 
 def test_band_update_is_role_checked_audited_and_chain_verifies(login, db):
     assert login("coordinator").put("/api/settings/bands", json={}).status_code == 403
-    leader = login("leader")
+    assert login("leader").put("/api/settings/bands", json={}).status_code == 403  # Admin only
+    leader = login("admin")
     r = leader.put("/api/settings/bands",
                    json={"mode": "percentile", "high_top_fraction": 0.15,
                          "medium_next_fraction": 0.20})

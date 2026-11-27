@@ -21,7 +21,7 @@ from app.security import STAFF, require_role
 from app.services import present, scoping, workflow
 
 router = APIRouter(tags=["encounters"])
-CLIN = (Role.CLINICIAN, Role.ADMIN)
+CLIN = (Role.CLINICIAN,)  # clinical decisions are doctors' only
 
 
 @router.get("/api/encounters")
@@ -31,9 +31,12 @@ def list_encounters(
     band: str | None = None, department_id: int | None = None, search: str | None = None,
     plan_status: str | None = None,
     page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
-    db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF)),
+    unassigned: bool = False,
+    db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF, Role.FRONT_DESK)),
 ):
     q = scoping.scope_encounters(select(Encounter).join(Patient), user)
+    if unassigned:
+        q = q.where(Encounter.attending_clinician_id.is_(None))
     if status:
         q = q.where(Encounter.status == status)
     if readiness:
@@ -57,16 +60,24 @@ def list_encounters(
         # "APPROVED" includes plans the clinician modified and approved in one step
         wanted = {"APPROVED", "MODIFIED"} if plan_status == "APPROVED" else {plan_status}
         rows = [r for r in rows if (r["plan_status"] or "NONE") in wanted]
-    # Highest risk first within the page set
-    rows.sort(key=lambda r: -(r["risk"]["probability"] if r["risk"] else -1))
+    if user.role == Role.FRONT_DESK:
+        # Front Desk works with registration and routing, not risk scores
+        for r in rows:
+            r["risk"] = None
+        rows.sort(key=lambda r: r["admitted_at"] or "", reverse=True)
+    else:
+        # Highest risk first within the page set
+        rows.sort(key=lambda r: -(r["risk"]["probability"] if r["risk"] else -1))
     start = (page - 1) * page_size
     return paginate(page, page_size, len(rows), rows[start:start + page_size])
 
 
 @router.get("/api/encounters/{encounter_id}")
 def encounter_detail(encounter_id: int, db: Session = Depends(get_db),
-                     user: User = Depends(require_role(*STAFF))):
+                     user: User = Depends(require_role(*STAFF, Role.FRONT_DESK))):
     enc = get_encounter(db, encounter_id, user)
+    if user.role == Role.FRONT_DESK:
+        return present.front_desk_detail(db, enc)
     out = present.encounter_detail(db, enc)
     db.commit()  # readiness items may have been created
     return out

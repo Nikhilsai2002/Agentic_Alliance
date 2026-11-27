@@ -6,9 +6,10 @@ import { Dialog, Empty, ErrorBox, Field, Loading, PageHeader, RiskBadge, Section
 import { date, dateTime, toLocalInput } from "../../format";
 import type { EncounterDetail, Intervention, StaffUser } from "../../types";
 import { EscalationCard } from "../Escalations";
+import { PacketSection } from "./Packet";
 
 const SYMPTOMS = ["breathless", "chest pain", "swelling", "fever", "dizzy", "pain", "confused", "not eating"];
-const PATH = ["Approved", "Assigned", "In progress", "Completed"];
+const PATH = ["Pending", "Scheduled", "Completed"];
 
 export function CarePlanPage() {
   const { id } = useParams();
@@ -35,7 +36,9 @@ export function CarePlanPage() {
 
       {d.escalations.filter((e) => e.status !== "RESOLVED").map((e) => <EscalationCard key={e.id} e={e} canAct={false} onChange={reload} />)}
 
-      <Section title="Care activities">
+      <PacketSection d={d} reload={reload} />
+
+      <Section title="Care activities" tour="co-tasks">
         <p className="muted">Status path: {PATH.join(" → ")}. Other outcomes: cancelled, escalated. "Overdue" means the due date passed without completion; it is never counted as completed.</p>
         {!activities.length ? <Empty title="No activities yet" /> : activities.map((i) => (
           <Activity key={i.id} iv={i} canAct={canAct} coordinators={coords.data ?? []} onChange={reload} onCall={() => setCallFor(i)} />
@@ -68,11 +71,31 @@ export function CarePlanPage() {
   );
 }
 
+/** "Due in 18 hrs", "Due in 3 days", "Overdue by 5 hrs". */
+export function dueText(hours: number | null, iso: string | null): string {
+  if (hours == null) return `Due ${dateTime(iso)}`;
+  const abs = Math.abs(hours);
+  const span = abs < 48 ? `${Math.round(abs)} hrs` : `${Math.round(abs / 24)} days`;
+  return hours >= 0 ? `Due in ${span}` : `Overdue by ${span}`;
+}
+
 function Activity({ iv, canAct, coordinators, onChange, onCall }: { iv: Intervention; canAct: boolean; coordinators: StaffUser[]; onChange: () => void; onCall: () => void }) {
   const toast = useToast();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const active = ["APPROVED", "ASSIGNED", "IN_PROGRESS", "ESCALATED"].includes(iv.status);
+  const [when, setWhen] = useState("");
+
+  async function schedule() {
+    try {
+      await put(`/api/interventions/${iv.id}/schedule`, { scheduled_for: new Date(when).toISOString() });
+      toast("ok", "Scheduled");
+      setWhen("");
+      onChange();
+    } catch (e) {
+      toast("error", errorText(e));
+    }
+  }
 
   async function setStatus(status: string, comment?: string) {
     try {
@@ -100,15 +123,21 @@ function Activity({ iv, canAct, coordinators, onChange, onCall }: { iv: Interven
         <span className="activity-title">{iv.description}</span>
         <StatusChip status={iv.display_status} label={iv.display_label} />
         <span className="spacer" />
-        <span className={iv.overdue ? "overdue-flag" : "muted"}>
-          {iv.status === "COMPLETED" ? `Completed ${dateTime(iv.completed_at)}` : `Due ${dateTime(iv.due_at)}`}
+        <span className={iv.overdue ? "overdue-flag" : iv.hours_to_due != null && iv.hours_to_due < 24 ? "overdue-flag" : "muted"}>
+          {iv.status === "COMPLETED" ? `Completed ${dateTime(iv.completed_at)}` : dueText(iv.hours_to_due, iv.due_at)}
         </span>
       </div>
-      <p className="muted" style={{ marginTop: 4 }}>Assigned to {iv.assigned_coordinator ?? "nobody"}{iv.coordinator_comments ? ` · "${iv.coordinator_comments}"` : ""}</p>
+      <p className="muted" style={{ marginTop: 4 }}>Assigned to {iv.assigned_coordinator ?? "nobody"}
+        {iv.scheduled_for ? ` · scheduled for ${dateTime(iv.scheduled_for)}` : ""}{iv.coordinator_comments ? ` · "${iv.coordinator_comments}"` : ""}</p>
       {canAct && active && (
         <div className="row" style={{ marginTop: 8 }}>
           {iv.intervention_type.includes("call") && <button className="btn small primary" onClick={onCall}>Record call</button>}
-          {iv.status === "ASSIGNED" && <button className="btn small" onClick={() => setStatus("IN_PROGRESS")}>Start</button>}
+          {iv.status !== "COMPLETED" && (
+            <span className="row" style={{ gap: 4 }}>
+              <input type="datetime-local" aria-label="Schedule for" value={when} onChange={(e) => setWhen(e.target.value)} style={{ padding: 4 }} />
+              <button className="btn small" disabled={!when} onClick={schedule}>{iv.status === "IN_PROGRESS" ? "Reschedule" : "Schedule"}</button>
+            </span>
+          )}
           {iv.status !== "APPROVED" && <button className="btn small" onClick={() => setStatus("COMPLETED")}>Mark completed</button>}
           {iv.status !== "ESCALATED" && <button className="btn small danger" onClick={() => setCancelling(true)}>Cancel</button>}
           <select aria-label="Reassign" value="" onChange={(e) => e.target.value && assign(e.target.value)}>

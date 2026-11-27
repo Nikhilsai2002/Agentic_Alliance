@@ -177,7 +177,7 @@ def test_department_scoping_hides_other_departments(login, db):
 
 
 def test_csv_import_reports_rejected_rows(login):
-    admin = login("admin")
+    admin = login("frontdesk")  # Front Desk owns bulk intake
     template = admin.get("/api/patients/import/template").text.splitlines()
     header, sample = template[0], template[1]
     rows = []
