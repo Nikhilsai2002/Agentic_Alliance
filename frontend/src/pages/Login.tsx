@@ -3,10 +3,10 @@ import { ApiError } from "../api";
 import { useAuth } from "../auth";
 
 const DEMO_ACCOUNTS = [
-  ["Admin", "admin@careguard.demo"],
-  ["Clinician", "dr.rao@careguard.demo"],
-  ["Care coordinator", "coord.anita@careguard.demo"],
-  ["Leadership", "leader@careguard.demo"],
+  ["Admin", "admin"],
+  ["Clinician", "drrao"],
+  ["Care coordinator", "coordanita"],
+  ["Leadership", "leader"],
 ] as const;
 
 // TEMPORARY (demo only): role buttons also fill the shared demo password.
@@ -15,7 +15,7 @@ const DEMO_PASSWORD = "CareGuard-Demo-2026";
 
 export function LoginPage({ demoMode }: { demoMode: boolean }) {
   const { login } = useAuth();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ export function LoginPage({ demoMode }: { demoMode: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
+      await login(identifier.trim(), password);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not reach the server");
     } finally {
@@ -36,11 +36,14 @@ export function LoginPage({ demoMode }: { demoMode: boolean }) {
   return (
     <section className="card login">
       <h1>Sign in</h1>
+      <p className="muted" style={{ marginBottom: 12 }}>
+        New here? Use the username and temporary password from your welcome email. You will then choose your own password.
+      </p>
       <form onSubmit={submit} noValidate>
         <label className="field">
-          <span>Email</span>
-          <input type="email" autoComplete="username" value={email}
-                 onChange={(e) => setEmail(e.target.value)} required />
+          <span>Username or email</span>
+          <input type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} value={identifier}
+                 onChange={(e) => setIdentifier(e.target.value)} required />
         </label>
         <label className="field">
           <span>Password</span>
@@ -48,16 +51,16 @@ export function LoginPage({ demoMode }: { demoMode: boolean }) {
                  onChange={(e) => setPassword(e.target.value)} required />
         </label>
         {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn primary" type="submit" disabled={busy || !email || !password}>
+        <button className="btn primary" type="submit" disabled={busy || !identifier || !password}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
       {demoMode && (
         <div className="demo-accounts">
-          <p className="muted">Demo accounts (synthetic data). Choose a role to fill in its email and password, then select Sign in.</p>
+          <p className="muted">Demo accounts (synthetic data). Choose a role to fill in its username and password, then select Sign in.</p>
           <div className="chip-row">
-            {DEMO_ACCOUNTS.map(([label, addr]) => (
-              <button key={addr} type="button" className="chip" onClick={() => { setEmail(addr); setPassword(DEMO_PASSWORD); }}>
+            {DEMO_ACCOUNTS.map(([label, username]) => (
+              <button key={username} type="button" className="chip" onClick={() => { setIdentifier(username); setPassword(DEMO_PASSWORD); }}>
                 {label}
               </button>
             ))}

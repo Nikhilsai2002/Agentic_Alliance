@@ -7,7 +7,7 @@ from app.seed import DEMO_USERS
 
 def test_exactly_four_roles_and_one_seed_account_each():
     assert {r.value for r in Role} == {"admin", "clinician", "coordinator", "leader"}
-    seeded_roles = [u[2] for u in DEMO_USERS]
+    seeded_roles = [u[4] for u in DEMO_USERS]
     assert sorted(r.value for r in seeded_roles) == ["admin", "clinician", "coordinator", "leader"]
 
 
@@ -15,15 +15,15 @@ def test_admin_can_create_every_role_and_others_cannot(login, db):
     admin = login("admin")
     for role in ("admin", "clinician", "coordinator", "leader"):
         r = admin.post("/api/users", json={
-            "email": f"new.{role}@careguard.demo", "full_name": f"New {role}", "role": role,
-            "password": "a-long-password"})
+            "email": f"new.{role}@careguard.demo", "first_name": "New", "last_name": role,
+            "role": role})
         assert r.status_code == 201, r.text
         assert r.json()["role"] == role
-    assert admin.post("/api/users", json={
-        "email": "x@careguard.demo", "full_name": "X", "role": "nurse",
-        "password": "a-long-password"}).status_code == 422
+    bad_role = admin.post("/api/users", json={
+        "email": "x@careguard.demo", "first_name": "X", "last_name": "Y", "role": "nurse"})
+    assert bad_role.status_code == 422
     for role in ("clinician", "coordinator", "leader"):
         assert login(role).post("/api/users", json={
-            "email": f"blocked.{role}@careguard.demo", "full_name": "Blocked", "role": "admin",
-            "password": "a-long-password"}).status_code == 403
+            "email": f"blocked.{role}@careguard.demo", "first_name": "Blocked", "last_name": "B",
+            "role": "admin"}).status_code == 403
     assert db.scalar(select(User).where(User.email == "blocked.leader@careguard.demo")) is None

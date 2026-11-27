@@ -9,6 +9,7 @@ os.environ["DEMO_MODE"] = "true"
 os.environ["CRON_SECRET"] = "test-cron-secret"
 os.environ["JWT_SECRET"] = "test-jwt-secret"
 os.environ["EXPLAINER"] = "path"
+os.environ["EMAIL_MODE"] = "memory"  # never send real email from tests
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -29,7 +30,8 @@ with SessionLocal() as _s:
     _cardio = _s.query(Department).filter_by(name="Cardiology").one()
     for _email, _name, _role in (("dr.ravi@careguard.demo", "Dr. Ravi", Role.CLINICIAN),
                                  ("suresh@careguard.demo", "Suresh", Role.COORDINATOR)):
-        _s.add(User(email=_email, full_name=_name, role=_role, department_id=_cardio.id,
+        _s.add(User(email=_email, username=_email.split("@")[0].replace(".", ""),
+                    full_name=_name, role=_role, department_id=_cardio.id,
                     password_hash=hash_password(DEMO_DEFAULT_PASSWORD)))
     _s.commit()
 

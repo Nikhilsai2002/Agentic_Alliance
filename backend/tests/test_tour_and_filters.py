@@ -6,10 +6,9 @@ from tests.helpers import make_encounter
 
 
 def test_new_user_sees_tour_once(login, client):
-    admin = login("admin")
-    admin.post("/api/users", json={"email": "tour.new@careguard.demo", "full_name": "Tour New",
-                                   "role": "coordinator", "password": "a-long-password"})
-    creds = {"email": "tour.new@careguard.demo", "password": "a-long-password"}
+    from tests.test_accounts import create_and_activate
+
+    creds = create_and_activate(login("admin"), client, "Tour", "New", "coordinator")
     first = client.post("/api/auth/login", json=creds).json()["user"]
     assert first["tour_completed"] is False
     assert client.post("/api/auth/tour", json={"completed": True}).json()["user"]["tour_completed"]

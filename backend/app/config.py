@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     passport_base_url: str = "http://localhost:5173/p"
     require_reviewed_translations: bool = False
 
+    # Email (account credentials). EMAIL_MODE: smtp | console | memory (tests) | disabled
+    email_mode: str = "console"
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""  # Gmail: a 16-character app password, never the account password
+    mail_from: str = ""
+    mail_from_name: str = "CareGuard AI"
+    app_base_url: str = "http://localhost:5173"
+    temp_password_hours: int = 72
+
     # Optional LLM (never in the safety path)
     llm_provider: str = ""
     llm_api_key: str = ""

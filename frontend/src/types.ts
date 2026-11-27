@@ -166,6 +166,11 @@ export interface Department {
 export interface StaffUser {
   id: number;
   email: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  password_status: "temporary" | "set";
+  temporary_password_expired: boolean;
   full_name: string;
   role: "admin" | "clinician" | "coordinator" | "leader";
   department_id: number | null;

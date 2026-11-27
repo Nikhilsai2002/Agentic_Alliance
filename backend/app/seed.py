@@ -25,14 +25,18 @@ DEPARTMENTS = {
 
 # Exactly one account per role. The administrator creates every other user
 # (any role, any department) from Users and roles.
-# (email, full name, role, department, senior, settings attribute for password)
+# Demo accounts keep a known password and do not need a first-login change. Real users are
+# created by the admin with first/last name, get a generated username and an emailed
+# temporary password (services/accounts.py).
+# (email, username, first, last, role, department, senior, settings attribute for password)
 DEMO_USERS = [
-    ("admin@careguard.demo", "Admin", Role.ADMIN, None, False, "seed_admin_password"),
-    ("dr.rao@careguard.demo", "Dr. Rao", Role.CLINICIAN, None, False,
+    ("admin@careguard.demo", "admin", "Admin", "", Role.ADMIN, None, False,
+     "seed_admin_password"),
+    ("dr.rao@careguard.demo", "drrao", "Dr.", "Rao", Role.CLINICIAN, None, False,
      "seed_clinician_password"),
-    ("coord.anita@careguard.demo", "Anita", Role.COORDINATOR, None, False,
+    ("coord.anita@careguard.demo", "coordanita", "Anita", "", Role.COORDINATOR, None, False,
      "seed_coordinator_password"),
-    ("leader@careguard.demo", "Hospital Lead", Role.LEADER, None, False,
+    ("leader@careguard.demo", "leader", "Hospital", "Lead", Role.LEADER, None, False,
      "seed_leader_password"),
 ]
 
@@ -58,11 +62,12 @@ def seed_reference(db: Session) -> dict:
         elif not depts[name].description:
             depts[name].description = desc
     db.flush()
-    for email, name, role, dept, senior, attr in DEMO_USERS:
+    for email, username, first, last, role, dept, senior, attr in DEMO_USERS:
         if db.scalar(select(User).where(User.email == email)):
             continue
         db.add(User(
-            email=email, full_name=name, role=role, is_senior=senior,
+            email=email, username=username, first_name=first, last_name=last or None,
+            full_name=f"{first} {last}".strip(), role=role, is_senior=senior,
             department_id=depts[dept].id if dept else None,
             password_hash=hash_password(_password(attr)),
         ))

@@ -5,6 +5,10 @@ export type Role = "admin" | "clinician" | "coordinator" | "leader";
 export interface User {
   id: number;
   email: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  must_change_password: boolean;
   full_name: string;
   role: Role;
   department_id: number | null;
@@ -16,8 +20,10 @@ export interface User {
 interface AuthState {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** `identifier` is a username or an email address. */
+  login: (identifier: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  changePassword: (current: string, next: string) => Promise<void>;
   /** Record that the first-login guide was finished or skipped (server-side, per user). */
   setTourCompleted: (completed: boolean) => Promise<void>;
 }
@@ -37,10 +43,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (identifier: string, password: string) => {
     const r = await api<{ user: User }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ username: identifier, password }),
+    });
+    setUser(r.user);
+  }, []);
+
+  const changePassword = useCallback(async (current: string, next: string) => {
+    const r = await api<{ user: User }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: current, new_password: next }),
     });
     setUser(r.user);
   }, []);
@@ -59,7 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, setTourCompleted }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, changePassword, setTourCompleted }}>
       {children}
     </AuthContext.Provider>
   );

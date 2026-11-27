@@ -62,7 +62,14 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, int(payload["sub"]))
     if not user or not user.is_active:
         raise HTTPException(401, {"code": "invalid_session", "message": "Session expired"})
+    # A temporary password only lets the user set a permanent one.
+    if user.must_change_password and request.url.path not in PASSWORD_CHANGE_ALLOWED:
+        raise HTTPException(403, {"code": "password_change_required",
+                                  "message": "Set a new password to continue"})
     return user
+
+
+PASSWORD_CHANGE_ALLOWED = {"/api/auth/me", "/api/auth/change-password", "/api/auth/logout"}
 
 
 def require_role(*roles: Role):

@@ -23,6 +23,12 @@ services:
         sync: false
       - key: COOKIE_SECURE
         value: "true"
+      - key: APP_BASE_URL       # Vercel production URL (used in welcome emails)
+        sync: false
+      # Free Render blocks SMTP ports 465/587; keep "console" (admin sees the temporary
+      # password once) until an HTTPS email provider or a paid instance is used.
+      - key: EMAIL_MODE
+        value: console
       - key: DEMO_MODE
         value: "true"
       - key: CHANNEL_MODE

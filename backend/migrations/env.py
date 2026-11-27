@@ -27,6 +27,10 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     with engine.connect() as connection:
+        if engine.dialect.name == "sqlite":
+            # Batch mode rebuilds tables; FK checks must be off while it copies them.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()  # end the implicit transaction so Alembic manages its own
         context.configure(
             connection=connection, target_metadata=target_metadata,
             render_as_batch=engine.dialect.name == "sqlite",

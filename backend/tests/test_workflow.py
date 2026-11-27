@@ -206,17 +206,17 @@ def test_admin_user_and_department_management(login):
     assert d.status_code == 201
     assert admin.post("/api/departments", json={"name": "nephrology"}).status_code == 409
     u = admin.post("/api/users", json={
-        "email": "new.coord@careguard.demo", "full_name": "New Coordinator",
-        "role": "coordinator", "department_id": d.json()["id"], "password": "a-long-password"})
+        "email": "new.coord@careguard.demo", "first_name": "New", "last_name": "Coordinator",
+        "role": "coordinator", "department_id": d.json()["id"]})
     assert u.status_code == 201
     uid = u.json()["id"]
     upd = admin.put(f"/api/users/{uid}", json={
-        "full_name": "New Coordinator", "role": "coordinator",
+        "first_name": "New", "last_name": "Coordinator", "role": "coordinator",
         "department_id": d.json()["id"], "is_active": False})
     assert upd.json()["is_active"] is False
     me = admin.get("/api/auth/me").json()["user"]
     lock = admin.put(f"/api/users/{me['id']}", json={
-        "full_name": me["full_name"], "role": "admin", "is_active": False})
+        "first_name": "Admin", "last_name": "User", "role": "admin", "is_active": False})
     assert lock.status_code == 422
     assert login("clinician").post("/api/users", json={}).status_code in (403, 422)
 

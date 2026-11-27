@@ -20,6 +20,7 @@ import { WorklistPage } from "./pages/coordinator/Worklist";
 import { EscalationsPage } from "./pages/Escalations";
 import { LeadershipOverview } from "./pages/leader/LeadershipOverview";
 import { ModelPerformance } from "./pages/leader/ModelPerformance";
+import { ChangePasswordPage } from "./pages/ChangePassword";
 import { LoginPage } from "./pages/Login";
 import { PatientsPage } from "./pages/Patients";
 import { ThresholdTunerPage } from "./pages/ThresholdTuner";
@@ -120,10 +121,11 @@ function Shell({ health }: { health: Health }) {
   const loc = useLocation();
 
   // First login for this user: start the guide. Completion is stored on the server per user.
+  // (Only after a permanent password is set: the forced change screen comes first.)
   useEffect(() => {
-    if (user && !user.tour_completed) setTourOpen(true);
+    if (user && !user.must_change_password && !user.tour_completed) setTourOpen(true);
     if (!user) setTourOpen(false);
-  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.must_change_password]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function closeTour() {
     setTourOpen(false);
@@ -149,13 +151,20 @@ function Shell({ health }: { health: Health }) {
             <span className="who" title={`${ROLE_LABEL[user.role]}${user.department_name ? ` · ${user.department_name}` : ""}`}>
               {user.full_name}<small>{user.department_name ?? ROLE_LABEL[user.role]}</small>
             </span>
-            <button className="btn small" data-tour="guide" onClick={() => setTourOpen(true)} aria-label="Open the guided tour">? Guide</button>
+            {!user.must_change_password && (
+              <>
+                <button className="btn small" data-tour="guide" onClick={() => setTourOpen(true)} aria-label="Open the guided tour">? Guide</button>
+                <NavLink className="btn small" to="/account/password">Password</NavLink>
+              </>
+            )}
             <button className="btn small" onClick={logout}>Sign out</button>
           </>
         )}
       </header>
       {!user ? (
         <main className="main" style={{ margin: "0 auto" }}><LoginPage demoMode={health.demo_mode} /></main>
+      ) : user.must_change_password ? (
+        <main className="main" style={{ margin: "0 auto" }}><ChangePasswordPage forced /></main>
       ) : (
         <div className="layout">
           <nav className={`sidebar ${menuOpen ? "open" : ""}`} aria-label="Main" onClick={() => setMenuOpen(false)}>
@@ -185,6 +194,7 @@ function Shell({ health }: { health: Health }) {
               <Route path="/model" element={<Guard roles={["leader", "admin", "clinician", "coordinator"]}><ModelPerformance /></Guard>} />
               <Route path="/tuner" element={<Guard roles={["leader", "admin", "coordinator"]}><ThresholdTunerPage /></Guard>} />
               <Route path="/status" element={<StatusPage health={health} />} />
+              <Route path="/account/password" element={<ChangePasswordPage />} />
               <Route path="*" element={<div className="empty"><strong>Page not found.</strong></div>} />
             </Routes>
           </main>

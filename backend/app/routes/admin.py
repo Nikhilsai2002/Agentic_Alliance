@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models import (
     AuditLog,
     Department,
+    EmailLog,
     Encounter,
     EncounterStatus,
     Intervention,
@@ -23,8 +24,8 @@ from app.models import (
     User,
 )
 from app.routes.auth import user_out
-from app.security import STAFF, hash_password, require_role
-from app.services import audit_chain, present, scoring, workflow
+from app.security import STAFF, require_role
+from app.services import accounts, audit_chain, present, scoring, workflow
 
 router = APIRouter(tags=["admin"])
 ADMIN = require_role(Role.ADMIN)
@@ -124,21 +125,28 @@ def update_department(dept_id: int, body: DepartmentIn, db: Session = Depends(ge
 
 # ------------------------------------------------------------------ users
 class UserCreate(BaseModel):
+    """The admin provides only these; username and temporary password are generated."""
+
     email: str = Field(min_length=5, max_length=200)
-    full_name: str = Field(min_length=2, max_length=120)
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(min_length=1, max_length=60)
     role: Role
     department_id: int | None = None
-    is_senior: bool = False
-    password: str = Field(min_length=10, max_length=128)
 
 
 class UserUpdate(BaseModel):
-    full_name: str = Field(min_length=2, max_length=120)
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field("", max_length=60)  # optional on edit (some seeded accounts have none)
     role: Role
     department_id: int | None = None
-    is_senior: bool = False
     is_active: bool = True
-    password: str | None = Field(None, min_length=10, max_length=128)
+
+
+def _names(first: str, last: str, require_last: bool = True) -> tuple[str, str | None, str]:
+    f, last_ = " ".join(first.split()), " ".join(last.split())
+    if not any(c.isalpha() for c in f) or (require_last and not any(c.isalpha() for c in last_)):
+        raise HTTPException(422, {"code": "bad_name", "message": "Enter a first and last name"})
+    return f, last_ or None, f"{f} {last_}".strip()
 
 
 def _check_dept(db: Session, dept_id: int | None):
@@ -148,7 +156,9 @@ def _check_dept(db: Session, dept_id: int | None):
 
 def _user_row(u: User) -> dict:
     return {**user_out(u), "is_active": u.is_active,
-            "department": u.department.name if u.department else "All departments"}
+            "department": u.department.name if u.department else "All departments",
+            "password_status": "temporary" if u.must_change_password else "set",
+            "temporary_password_expired": accounts.temp_password_expired(u)}
 
 
 @router.get("/api/users")
@@ -168,16 +178,36 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), admin: User = D
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, {"code": "duplicate", "message": "Email already registered"})
     _check_dept(db, body.department_id)
-    u = User(email=email, full_name=body.full_name.strip(), role=body.role,
-             department_id=body.department_id, is_senior=body.is_senior,
-             password_hash=hash_password(body.password))
+    first, last, full = _names(body.first_name, body.last_name)
+    u = User(email=email, first_name=first, last_name=last, full_name=full, role=body.role,
+             department_id=body.department_id,
+             username=accounts.unique_username(db, first, last),
+             password_hash="!")  # replaced by issue_credentials below
     db.add(u)
     db.flush()
-    audit_chain.record(db, admin, "user.create", "user", u.id,
-                       {"email": email, "role": body.role.value,
-                        "department_id": body.department_id})
+    db.refresh(u)
+    delivery = accounts.issue_credentials(db, u)
+    audit_chain.record(db, admin, "user.create", "user", u.id, {
+        "email": email, "username": u.username, "role": body.role.value,
+        "department_id": body.department_id, "email_status": delivery["email_status"]})
     db.commit()
-    return _user_row(u)
+    return {**_user_row(u), "credentials": delivery}
+
+
+@router.post("/api/users/{user_id}/resend-credentials")
+def resend_credentials(user_id: int, db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
+    """New temporary password + email. The user must set a new password at next sign-in."""
+    u = db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, {"code": "not_found", "message": "User not found"})
+    if u.id == admin.id:
+        raise HTTPException(422, {"code": "self_reset",
+                                  "message": "Use Change password for your own account"})
+    delivery = accounts.issue_credentials(db, u, resent=True)
+    audit_chain.record(db, admin, "user.credentials_resent", "user", u.id,
+                       {"email_status": delivery["email_status"]})
+    db.commit()
+    return {**_user_row(u), "credentials": delivery}
 
 
 @router.put("/api/users/{user_id}")
@@ -190,17 +220,24 @@ def update_user(user_id: int, body: UserUpdate, db: Session = Depends(get_db),
         raise HTTPException(422, {"code": "self_lockout",
                                   "message": "You cannot deactivate or demote your own account"})
     _check_dept(db, body.department_id)
+    first, last, full = _names(body.first_name, body.last_name, require_last=False)
     before = {"full_name": u.full_name, "role": u.role.value, "department_id": u.department_id,
-              "is_active": u.is_active, "is_senior": u.is_senior}
-    u.full_name, u.role, u.department_id = body.full_name.strip(), body.role, body.department_id
-    u.is_senior, u.is_active = body.is_senior, body.is_active
-    if body.password:
-        u.password_hash = hash_password(body.password)
-    after = {**body.model_dump(exclude={"password"}), "role": body.role.value,
-             "password_changed": bool(body.password)}
+              "is_active": u.is_active}
+    u.first_name, u.last_name, u.full_name = first, last, full
+    u.role, u.department_id, u.is_active = body.role, body.department_id, body.is_active
+    after = {"full_name": full, "role": body.role.value, "department_id": body.department_id,
+             "is_active": body.is_active}
     audit_chain.record(db, admin, "user.update", "user", u.id, {"before": before, "after": after})
     db.commit()
     return _user_row(u)
+
+
+@router.get("/api/email-log")
+def email_log(db: Session = Depends(get_db), _: User = Depends(ADMIN)):
+    rows = db.scalars(select(EmailLog).order_by(EmailLog.id.desc()).limit(100))
+    return [{"id": r.id, "user_id": r.user_id, "to": r.to_addr, "kind": r.kind,
+             "subject": r.subject, "status": r.status, "error": r.error,
+             "at": present.iso(r.created_at)} for r in rows]
 
 
 # ------------------------------------------------------------------ CSV import (F02)
@@ -334,6 +371,8 @@ ACTIVITY = {
     "escalation.resolve": "Resolved escalation", "outcome.record": "Recorded verified outcome",
     "department.create": "Added department", "department.update": "Edited department",
     "user.create": "Added user", "user.update": "Edited user",
+    "user.credentials_resent": "Resent sign-in details",
+    "user.password_changed": "Changed own password",
     "patients.import": "Imported patients from CSV", "demo.seed": "Loaded demo data",
 }
 
