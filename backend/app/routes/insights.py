@@ -48,7 +48,7 @@ def _rate(num: int, den: int) -> float | None:
 # ------------------------------------------------------------------ Front Desk
 @router.get("/api/dashboard/front-desk")
 def front_desk_dashboard(db: Session = Depends(get_db),
-                         _: User = Depends(require_role(Role.FRONT_DESK, Role.ADMIN))):
+                         _: User = Depends(require_role(Role.FRONT_DESK, Role.COORDINATOR, Role.ADMIN))):
     now = clock.now()
     day = now - dt.timedelta(hours=24)
     encs = list(db.scalars(select(Encounter)))

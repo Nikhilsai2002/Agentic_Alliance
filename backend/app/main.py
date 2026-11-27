@@ -16,6 +16,7 @@ from app.routes import (
     audit,
     auth,
     coordination,
+    dashboards_v2,
     demo,
     doctor,
     encounters,
@@ -64,7 +65,7 @@ def create_app() -> FastAPI:
     )
     errors.install(app)
     for r in (health, auth, predictions, model, audit, admissions, doctor, encounters, reviews,
-              coordination, admin, analytics, insights, knowledge, governance, demo):
+              coordination, admin, analytics, insights, dashboards_v2, knowledge, governance, demo):
         app.include_router(r.router)
     return app
 

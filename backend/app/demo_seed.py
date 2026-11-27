@@ -25,14 +25,19 @@ from app.db import Base, SessionLocal, engine
 from app.ml import paths
 from app.ml.features import MEDICATION_COLUMNS, RAW_COLUMNS, department_for_diag
 from app.models import (
+    Appointment,
+    Consent,
     Department,
     Encounter,
     InterventionStatus,
     ItemStatus,
+    MessageEvent,
+    MessageStatus,
     OutcomeStatus,
     Patient,
     Readiness,
     Role,
+    ScheduledMessage,
     TriageColour,
     User,
 )
@@ -114,11 +119,22 @@ class Seeder:
 
     def admit(self, mrn: str, r: dict) -> Encounter:
         dept = self.depts[department_for_diag(r.get("diag_1"))]
+        phone = f"+9198{self.rng.randint(10000000, 99999999)}"
         p = Patient(mrn=mrn, full_name=next(self.names), sex=r.get("gender"),
-                    age_band=r.get("age"), preferred_language=self.rng.choice(["en", "en", "hi"]),
+                    age_band=r.get("age"), phone_e164=phone,
+                    preferred_language=self.rng.choice(["en", "en", "hi"]),
                     is_synthetic=True)
         self.db.add(p)
         self.db.flush()
+        # Synthetic consent records (granted / pending / revoked mix)
+        roll_c = self.rng.random()
+        if roll_c < 0.78:
+            self.db.add(Consent(
+                patient_id=p.id, channel="whatsapp", language=p.preferred_language,
+                purposes=["reminders", "checkins"], method="verbal_witnessed",
+                granted_at=clock.now(), granted_by=self.admin.id,
+                revoked_at=(clock.now() if roll_c < 0.08 else None),
+            ))
         fields = {c: r.get(c) for c in RAW_COLUMNS}
         for c in ("diag_1",):
             fields[c] = None if fields[c] is None else str(fields[c])
@@ -214,6 +230,35 @@ class Seeder:
         workflow.set_readiness(self.db, enc, Readiness.FIT_FOR_DISCHARGE, None, clin)
         self.at(discharge_at)
         workflow.discharge(self.db, enc, clin)
+        # Seed synthetic appointment & messaging funnel events
+        appt_at = discharge_at + dt.timedelta(days=7)
+        appt_status = (
+            "COMPLETED" if appt_at < self.real_now and self.rng.random() < 0.72
+            else "MISSED" if appt_at < self.real_now
+            else "BOOKED"
+        )
+        self.db.add(Appointment(
+            encounter_id=enc.id, starts_at=appt_at,
+            location=f"{enc.department.name} OPD", status=appt_status, is_synthetic=True,
+        ))
+        msg_status = self.rng.choice([
+            MessageStatus.READ, MessageStatus.DELIVERED, MessageStatus.SENT,
+            MessageStatus.PENDING, MessageStatus.FAILED,
+        ])
+        self.db.add(ScheduledMessage(
+            encounter_id=enc.id, patient_id=enc.patient_id, channel="whatsapp",
+            template_key="post_discharge_checkin", language=enc.patient.preferred_language,
+            send_at=discharge_at + dt.timedelta(days=2), status=msg_status,
+            idempotency_key=f"demo-{enc.id}-d2",
+            sent_at=(discharge_at + dt.timedelta(days=2) if msg_status != MessageStatus.PENDING else None),
+        ))
+        if msg_status in (MessageStatus.READ, MessageStatus.DELIVERED) and self.rng.random() < 0.6:
+            self.db.add(MessageEvent(
+                provider_message_id=f"sim-in-{enc.id}", channel="simulator",
+                direction="inbound", type="checkin_reply", patient_id=enc.patient_id,
+                encounter_id=enc.id, body="BETTER", status="SIMULATED",
+                received_at=discharge_at + dt.timedelta(days=2, hours=2),
+            ))
         return enc
 
     def _coordinator_for(self, iv) -> User:
