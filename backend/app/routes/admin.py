@@ -395,6 +395,8 @@ ACTIVITY = {
     "user.credentials_resent": "Resent sign-in details",
     "user.password_changed": "Changed own password",
     "patients.import": "Imported patients from CSV", "demo.seed": "Loaded demo data",
+    "encounter.admit": "Admitted patient", "demo.clock_advance": "Moved Time Machine forward",
+    "demo.clock_reset": "Reset Time Machine", "data.reset": "Cleared all data",
 }
 
 

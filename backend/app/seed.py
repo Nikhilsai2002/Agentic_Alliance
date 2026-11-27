@@ -51,10 +51,10 @@ def _password(attr: str) -> str:
     raise RuntimeError(f"{attr.upper()} must be set when DEMO_MODE is false")
 
 
-def seed_reference(db: Session) -> dict:
+def seed_reference(db: Session, with_departments: bool = True) -> dict:
     created = {"departments": 0, "users": 0}
     depts = {d.name: d for d in db.scalars(select(Department))}
-    for name, desc in DEPARTMENTS.items():
+    for name, desc in (DEPARTMENTS.items() if with_departments else []):
         if name not in depts:
             depts[name] = Department(name=name, description=desc)
             db.add(depts[name])

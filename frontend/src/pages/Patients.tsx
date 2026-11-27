@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, errorText, useApi } from "../api";
 import { useAuth } from "../auth";
 import { EncounterTable } from "../components/tables";
@@ -51,7 +51,8 @@ export function PatientsPage() {
 
   return (
     <>
-      <PageHeader title="Patients" subtitle="Every encounter you can access, highest predicted risk first. Select a row to open the full patient record." />
+      <PageHeader title="Patients" subtitle="Every encounter you can access, highest predicted risk first. Select a row to open the full patient record."
+                  actions={(user?.role === "admin" || user?.role === "clinician") && <Link className="btn primary" to="/admissions/new">+ New admission</Link>} />
       {user?.role === "admin" && <ImportCard onDone={reload} />}
       <Section title={data ? `${data.total} encounters` : "Encounters"}
                actions={active.length > 0 && <button className="btn small" onClick={() => { setSearch(""); setParams({}, { replace: true }); }}>Clear all filters</button>}>
@@ -89,7 +90,10 @@ export function PatientsPage() {
         </form>
         {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : (
           <>
-            <EncounterTable rows={data!.items} />
+            <EncounterTable rows={data!.items}
+                            empty={active.length ? "No patients match these filters." : (user?.role === "admin" || user?.role === "clinician")
+                              ? "No patients yet. Use + New admission (or import a CSV) to add the first one."
+                              : "No patients yet. Clinicians and admins add patients."} />
             <div className="row" style={{ marginTop: 12 }}>
               <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
               <span className="muted">Page {page} of {pages}</span>

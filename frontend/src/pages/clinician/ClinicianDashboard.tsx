@@ -21,7 +21,10 @@ export function ClinicianDashboard() {
   return (
     <>
       <PageHeader title="Clinician dashboard" subtitle={data.label}
-                  actions={<Link className="btn primary" to="/reviews">Open review queue ({k.pending_reviews})</Link>} />
+                  actions={<div className="row">
+                    <Link className="btn" to="/admissions/new">+ New admission</Link>
+                    <Link className="btn primary" to="/reviews">Open review queue ({k.pending_reviews})</Link>
+                  </div>} />
       <KpiRow>
         <Kpi label="Assigned inpatients" value={k.assigned_patients} to="/patients?status=ADMITTED" />
         <Kpi label="High-risk patients" value={k.high_risk_patients} tone="alert" hint="Prototype band" to="/patients?status=ADMITTED&band=HIGH" />

@@ -13,6 +13,29 @@ interface Overview {
   users: { total: number; active: number };
 }
 
+/** Shown until the hospital is set up: departments, staff accounts, first patient. */
+function GettingStarted({ depts, users, patients }: { depts: number; users: number; patients: number }) {
+  const steps = [
+    { done: depts > 0, text: "Add your departments", to: "/admin/departments", detail: `${depts} so far` },
+    { done: users > 4, text: "Create staff accounts (clinicians, care coordinators, leadership)", to: "/admin/users", detail: `${users} accounts` },
+    { done: patients > 0, text: "Admit or import the first patient", to: "/admissions/new", detail: `${patients} patients` },
+  ];
+  if (steps.every((s) => s.done)) return null;
+  return (
+    <Section title="Getting started" tour="getting-started">
+      <ol className="checklist" style={{ listStyle: "none" }}>
+        {steps.map((s, i) => (
+          <li key={s.text}>
+            <StatusChip status={s.done ? "COMPLETED" : "PENDING"} label={s.done ? "Done" : `Step ${i + 1}`} />
+            <span className="grow">{s.text} <span className="cell-sub">{s.detail}</span></span>
+            <Link className={`btn small ${s.done ? "" : "primary"}`} to={s.to}>{s.done ? "Open" : "Start"}</Link>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
 const STATUS_ORDER = ["AWAITING_APPROVAL", "APPROVED", "ASSIGNED", "IN_PROGRESS", "OVERDUE", "ESCALATED", "COMPLETED", "CANCELLED", "REJECTED"];
 
 export function AdminDashboard() {
@@ -24,7 +47,8 @@ export function AdminDashboard() {
 
   return (
     <>
-      <PageHeader title="Hospital overview" subtitle="Hospital-wide counts, live from the database. All patients are synthetic demo records." />
+      <PageHeader title="Hospital overview" subtitle="Hospital-wide counts, live from the database." />
+      <GettingStarted depts={data.departments.length} users={data.users.total} patients={data.total_patients} />
       <KpiRow>
         <Kpi label="Total patients" value={num(data.total_patients)} to="/patients" />
         <Kpi label="Current admissions" value={num(data.current_admissions)} to="/patients?status=ADMITTED" />

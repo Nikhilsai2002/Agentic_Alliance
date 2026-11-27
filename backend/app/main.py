@@ -7,13 +7,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__, errors
 from app.config import get_settings
+from app.db import SessionLocal
 from app.ml import predict
 from app.routes import (
     admin,
+    admissions,
     analytics,
     audit,
     auth,
     coordination,
+    demo,
     encounters,
     health,
     model,
@@ -36,6 +39,12 @@ async def lifespan(_: FastAPI):
         log.info("model loaded, rss=%.1f MB", runtime.rss_after_model_load_mb)
     except predict.ModelUnavailable as exc:
         log.warning("starting without model: %s", exc)
+    # Restore the Time Machine offset (demo mode) so a restart keeps simulated time
+    try:
+        with SessionLocal() as db:
+            demo.load_offset(db)
+    except Exception as exc:  # noqa: BLE001 - e.g. tables not migrated yet
+        log.warning("could not restore simulated clock: %s", exc)
     yield
 
 
@@ -50,8 +59,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     errors.install(app)
-    for r in (health, auth, predictions, model, audit, encounters, reviews, coordination,
-              admin, analytics):
+    for r in (health, auth, predictions, model, audit, admissions, encounters, reviews,
+              coordination, admin, analytics, demo):
         app.include_router(r.router)
     return app
 

@@ -3,7 +3,9 @@ import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "re
 import { Tour } from "./components/Tour";
 import { tourSteps } from "./tourSteps";
 import type { Health } from "./api";
-import { useApi } from "./api";
+import { api, useApi } from "./api";
+import { NewAdmissionPage } from "./pages/NewAdmission";
+import { TimeMachinePage } from "./pages/admin/TimeMachine";
 import { AuthProvider, useAuth, type Role } from "./auth";
 import { ServerGate } from "./components/ServerGate";
 import { ToastProvider } from "./components/ui";
@@ -31,13 +33,14 @@ const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[
     { title: "Administration", items: [
       { to: "/admin", label: "Dashboard" }, { to: "/admin/departments", label: "Departments" },
       { to: "/admin/users", label: "Users and roles" }, { to: "/patients", label: "Patients and import" },
-      { to: "/admin/audit", label: "Audit history" }] },
-    { title: "System", items: [{ to: "/status", label: "System status" }] },
+      { to: "/admissions/new", label: "New admission" }, { to: "/admin/audit", label: "Audit history" }] },
+    { title: "System", items: [{ to: "/admin/time-machine", label: "Time Machine" }, { to: "/status", label: "System status" }] },
   ] },
   clinician: { home: "/clinician", groups: [
     { title: "Clinical", items: [
-      { to: "/clinician", label: "Dashboard" }, { to: "/reviews", label: "Review queue" },
-      { to: "/patients", label: "Patients" }, { to: "/escalations", label: "Escalations" }] },
+      { to: "/clinician", label: "Dashboard" }, { to: "/admissions/new", label: "New admission" },
+      { to: "/reviews", label: "Review queue" }, { to: "/patients", label: "Patients" },
+      { to: "/escalations", label: "Escalations" }] },
   ] },
   coordinator: { home: "/coordinator", groups: [
     { title: "Care coordination", items: [
@@ -53,9 +56,22 @@ const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[
 
 const ROLE_LABEL: Record<Role, string> = { admin: "Admin", clinician: "Clinician", coordinator: "Care coordinator", leader: "Leadership" };
 
+/** Live banner while the Time Machine has moved the clock (refreshes on change and every minute). */
 function SimulatedTimeBanner({ health }: { health: Health }) {
-  if (!health.clock_offset_seconds) return null;
-  return <div className="banner-simtime" role="status">SIMULATED TIME: clock is {(health.clock_offset_seconds / 3600).toFixed(1)} h ahead of real time</div>;
+  const [offset, setOffset] = useState(health.clock_offset_seconds);
+  useEffect(() => {
+    const refresh = () => api<Health>("/api/health").then((h) => setOffset(h.clock_offset_seconds)).catch(() => {});
+    window.addEventListener("careguard:clock", refresh);
+    const t = setInterval(refresh, 60_000);
+    return () => {
+      window.removeEventListener("careguard:clock", refresh);
+      clearInterval(t);
+    };
+  }, []);
+  if (!offset) return null;
+  const hours = offset / 3600;
+  const label = hours >= 24 ? `${(hours / 24).toFixed(1)} days` : `${hours.toFixed(1)} hours`;
+  return <div className="banner-simtime" role="status">SIMULATED TIME: the application clock is {label} ahead of real time (Time Machine)</div>;
 }
 
 function StatusPage({ health }: { health: Health }) {
@@ -182,6 +198,8 @@ function Shell({ health }: { health: Health }) {
               <Route path="/admin/departments" element={<Guard roles={["admin"]}><DepartmentsPage /></Guard>} />
               <Route path="/admin/users" element={<Guard roles={["admin"]}><UsersPage /></Guard>} />
               <Route path="/admin/audit" element={<Guard roles={["admin"]}><AuditHistoryPage /></Guard>} />
+              <Route path="/admin/time-machine" element={<Guard roles={["admin"]}><TimeMachinePage /></Guard>} />
+              <Route path="/admissions/new" element={<Guard roles={["admin", "clinician"]}><NewAdmissionPage /></Guard>} />
               <Route path="/clinician" element={<Guard roles={["clinician", "admin"]}><ClinicianDashboard /></Guard>} />
               <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
               <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator"]}><PatientsPage /></Guard>} />

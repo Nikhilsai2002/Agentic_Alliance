@@ -13,20 +13,22 @@ export function tourSteps(role: Role, name: string): TourStep[] {
     case "admin":
       return [
         { route: "/admin", title: `Welcome, ${first}`, body: "As Admin you manage the application: departments, user accounts for all four roles, patient import and the audit history. You do not make treatment decisions. This short guide shows you around." },
+        { route: "/admin", target: "getting-started", title: "Getting started", body: "On a new system, follow these steps: add departments, create staff accounts, then admit the first patient. The checklist ticks itself as you go." },
         { route: "/admin", target: "kpis", title: "Hospital at a glance", body: "Live counts from the database. Select any card to open the list behind the number, already filtered." },
-        { route: "/admin", target: "departments-chart", title: "Patients by department", body: "How patients are spread across departments, with admitted and discharged counts." },
         { route: "/admin/departments", target: "add-department", title: "Departments", body: "Add, edit or deactivate departments. Inactive departments cannot receive imported patients." },
         { route: "/admin/users", target: "add-user", title: "Create accounts", body: "Create users for any of the four roles: Admin, Clinician, Care coordinator or Leadership. Give staff a department to limit what they see." },
         { route: "/admin/users", target: "users-table", title: "Manage users", body: "Edit a user's role or department, reset a password, or deactivate an account. Every change is recorded in the audit history." },
         { route: "/patients", target: "import", title: "Import patients", body: "Upload a CSV using the template. Good rows are imported and scored; rows with problems are listed with their row number and reason." },
         { route: "/admin/audit", target: "verify-chain", title: "Audit history", body: "See who did what and when. Verify chain checks that no entry has been edited or deleted since it was written." },
+        { route: "/admin/time-machine", title: "Time Machine (testing)", body: "Move the application's clock forward to test overdue activities, escalation response times and 30-day outcomes without waiting days." },
         guideStep,
-        { title: "You're ready", body: "That's the admin tour. Start by checking the users and departments for your hospital." },
+        { title: "You're ready", body: "Start with Getting started on your dashboard: add departments, then staff accounts." },
       ];
     case "clinician":
       return [
         { route: "/clinician", title: `Welcome, ${first}`, body: "You are the decision-maker. CareGuard shows each patient's predicted readmission risk, the reasons behind it and a proposed plan. Nothing reaches coordinators until you approve it." },
         { route: "/clinician", target: "kpis", title: "Your patients at a glance", body: "High-risk patients, pending reviews, discharge assessments and open escalations. Select a card to open that filtered list." },
+        { route: "/admissions/new", title: "Admit a patient", body: "Use New admission to add a patient. When you save, the model scores their readmission risk straight away." },
         { route: "/clinician", target: "pending-reviews", title: "Plans waiting for you", body: "Highest predicted risk first. Select a row to open the full patient record." },
         { route: "/reviews", target: "review-queue", title: "Review queue", body: "Open a plan to approve it, modify it (changes are recorded as a before/after difference) or reject it with a reason." },
         { route: "/reviews", title: "The patient record", body: "Each record has ten tabs: overview, demographics, medical history, encounters, risk prediction, explainable AI, intervention plan, clinical review, follow-up history and discharge summary. Discharge readiness is your separate decision; the risk score never changes it." },
