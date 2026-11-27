@@ -13,6 +13,8 @@ def test_admin_summary_rbac_and_shape(login):
     body = r.json()
     assert "users_by_role" in body and "departments" in body and "messaging" in body
     assert "login_trend" in body and "demo" in body
+    assert "kpis" in body and "sparklines" in body and "activity_trend" in body
+    assert body["kpis"]["total_users"] >= 5
     for other in ("frontdesk", "clinician", "coordinator", "leader"):
         assert login(other).get("/api/analytics/admin-summary").status_code == 403
 
@@ -70,6 +72,10 @@ def test_doctor_summary_scoping_and_no_leak(login, db):
     assert login("ravi").get("/api/analytics/doctor-summary").status_code == 200
     assert login("frontdesk").get("/api/analytics/doctor-summary").status_code == 403
     assert login("leader").get("/api/analytics/doctor-summary").status_code == 403
+    # Admin can view filtered census list (/api/encounters) but not individual clinical detail
+    assert login("admin").get("/api/encounters").status_code == 200
+    assert login("admin").get(f"/api/encounters/{e['id']}").status_code == 403
+    assert login("admin").get(f"/api/briefs/{e['id']}").status_code == 403
 
 
 def test_leadership_summary_aggregate_only_no_identifiers(login, db):

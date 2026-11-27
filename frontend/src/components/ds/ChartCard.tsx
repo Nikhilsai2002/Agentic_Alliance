@@ -27,12 +27,12 @@ export function ChartCard({
   const [view, setView] = useState<"chart" | "table">("chart");
   return (
     <Card id={id} tour={tour} className="flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <h2 className="text-base font-bold text-ink m-0">{title}</h2>
-          {subtitle && <p className="text-xs text-ink-2 mt-0.5 m-0">{subtitle}</p>}
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-bold text-ink m-0 leading-snug">{title}</h2>
+          {subtitle && <p className="text-xs text-ink-2 mt-0.5 m-0 leading-snug">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {actions}
           <div className="inline-flex rounded-xl border border-[color:var(--line-strong)] bg-surface-2 p-0.5" role="group" aria-label={`Switch ${title} view`}>
             <button

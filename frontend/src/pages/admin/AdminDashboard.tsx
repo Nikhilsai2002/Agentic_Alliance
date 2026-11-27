@@ -6,6 +6,7 @@ import {
   Bar,
   BarChart as ReBarChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip as ReTooltip,
   XAxis,
@@ -16,15 +17,12 @@ import {
   AlertTriangle,
   Clock,
   Cpu,
-  Database,
   Layers,
-  MessageSquareWarning,
   RotateCcw,
-  Server,
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { api, errorText, post, useApi, type Health } from "../../api";
+import { api, errorText, post, useApi } from "../../api";
 import { DashboardToolbar } from "../../components/DashboardToolbar";
 import {
   Button,
@@ -46,18 +44,35 @@ import { dateTime, num, pct } from "../../format";
 import { useDashboardData } from "../../hooks/useDashboardData";
 import type { Department } from "../../types";
 
-interface Overview {
-  total_patients: number;
-  current_admissions: number;
-  discharges: number;
-  departments: { id: number; name: string; is_active: boolean; patients: number; admitted: number; discharged: number }[];
-  readmissions: { verified_readmitted: number; verified_not_readmitted: number; unknown: number; note: string };
-  interventions: { total: number; by_status: Record<string, number> };
-  users: { total: number; active: number };
-}
-
 interface AdminSummary {
   generated_at: string;
+  kpis: {
+    total_patients: number;
+    admitted_now: number;
+    discharged_total: number;
+    admissions_in_window: number;
+    active_users: number;
+    total_users: number;
+    ai_evaluations: number;
+    ai_drafted_plans: number;
+    follow_up_completion: number | null;
+    overdue_now: number;
+    open_escalations: number;
+  };
+  sparklines: {
+    patients: number[];
+    logins: number[];
+    evaluations: number[];
+    completions: number[];
+    escalations: number[];
+  };
+  activity_trend: {
+    date: string;
+    admissions: number;
+    discharges: number;
+    evaluations: number;
+    logins: number;
+  }[];
   users_by_role: { role: string; label: string; total: number; active: number; inactive: number }[];
   departments: {
     id: number;
@@ -81,15 +96,6 @@ interface AdminSummary {
     hash: string;
   }[];
   login_trend: { date: string; logins: number }[];
-  messaging: {
-    channel_mode: string;
-    total_scheduled: number;
-    pending: number;
-    sent: number;
-    failed: number;
-    simulated_events: number;
-    recent_failed: { id: number; channel: string; template_key: string; error: string; at: string }[];
-  };
   demo: {
     demo_mode: boolean;
     clock_offset_seconds: number;
@@ -98,27 +104,11 @@ interface AdminSummary {
   };
 }
 
-interface Analytics {
-  funnel: { step: string; count: number }[];
-  kpis: {
-    ai_evaluations: number;
-    ai_drafted_plans: number;
-    clinician_agreement_rate: number | null;
-    follow_up_completion: number | null;
-    overdue_now: number;
-    verified_readmission_rate: number | null;
-    open_escalations: number;
-  };
-}
-
 export function AdminDashboard() {
   const [range, setRange] = useState<DateRangeValue>({ preset: "30d", startDate: "", endDate: "" });
   const [departmentId, setDepartmentId] = useState("");
   const toast = useToast();
 
-  const overview = useApi<Overview>("/api/admin/overview");
-  const analytics = useApi<Analytics>("/api/admin/analytics");
-  const health = useApi<Health>("/api/health");
   const depts = useApi<Department[]>("/api/departments");
   const guides = useApi<unknown[]>("/api/guidelines");
   const summary = useDashboardData<AdminSummary>("/api/analytics/admin-summary", range, departmentId);
@@ -132,7 +122,7 @@ export function AdminDashboard() {
     setVerifying(true);
     try {
       const v = await api<{ valid: boolean; checked: number; broken_at_id: number | null; limitation: string }>(
-        "/api/audit-logs/verify",
+        "/api/audit-logs/verify"
       );
       const text = v.valid
         ? `Chain verified: ${v.checked} entries intact.`
@@ -153,7 +143,6 @@ export function AdminDashboard() {
       window.dispatchEvent(new Event("careguard:clock"));
       toast("ok", `Simulated clock moved forward ${label}`);
       summary.reload();
-      health.reload();
     } catch (e) {
       toast("error", errorText(e));
     } finally {
@@ -169,7 +158,6 @@ export function AdminDashboard() {
       toast("ok", "Clock reset to real time");
       setConfirmReset(false);
       summary.reload();
-      health.reload();
     } catch (e) {
       toast("error", errorText(e));
     } finally {
@@ -181,9 +169,7 @@ export function AdminDashboard() {
   if (summary.error && !summary.data) return <ErrorState message={summary.error} onRetry={summary.reload} />;
 
   const s = summary.data!;
-  const ov = overview.data;
-  const an = analytics.data;
-  const h = health.data;
+  const k = s.kpis;
 
   const deptColumns: Column<AdminSummary["departments"][number]>[] = [
     {
@@ -234,7 +220,9 @@ export function AdminDashboard() {
       header: "Status",
       sortValue: (d) => (d.is_active ? "Active" : "Inactive"),
       exportValue: (d) => (d.is_active ? "Active" : "Inactive"),
-      render: (d) => <StatusChip status={d.is_active ? "COMPLETED" : "CANCELLED"} label={d.is_active ? "Active" : "Inactive"} />,
+      render: (d) => (
+        <StatusChip status={d.is_active ? "COMPLETED" : "CANCELLED"} label={d.is_active ? "Active" : "Inactive"} />
+      ),
     },
   ];
 
@@ -282,11 +270,17 @@ export function AdminDashboard() {
     },
   ];
 
+  const showSetup =
+    s.departments.length === 0 ||
+    k.total_users <= 5 ||
+    k.total_patients === 0 ||
+    (guides.data?.length ?? 0) === 0;
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Hospital operations & governance"
-        subtitle="Live system health, staff accounts, department volumes, messaging delivery, and tamper-evident audit receipts."
+        subtitle="Live hospital volumes, staff accounts, department occupancy, and tamper-evident audit receipts."
         actions={
           <>
             <Link className="btn small" to="/admin/users">Manage users</Link>
@@ -302,22 +296,268 @@ export function AdminDashboard() {
         onDepartmentChange={setDepartmentId}
         departments={depts.data}
         lastUpdated={summary.lastUpdated}
-        onRefresh={() => {
-          summary.reload();
-          overview.reload();
-          health.reload();
-        }}
+        onRefresh={summary.reload}
       />
 
-      {/* Setup guide if fresh DB */}
-      {ov && (ov.departments.length === 0 || ov.users.total <= 5 || ov.total_patients === 0 || (guides.data?.length ?? 0) === 0) && (
+      {/* Live KPI Row (dynamic data & live window sparklines) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" data-tour="kpis">
+        <KpiCard
+          hero
+          label="Total patients"
+          value={num(k.total_patients)}
+          numericValue={k.total_patients}
+          hint={`${num(k.admitted_now)} admitted · ${num(k.discharged_total)} discharged`}
+          sparkline={s.sparklines.patients}
+          icon={<Users className="w-4 h-4" />}
+          to="/patients"
+        />
+        <KpiCard
+          label="Active users"
+          value={`${k.active_users}/${k.total_users}`}
+          hint="Across 5 roles"
+          sparkline={s.sparklines.logins}
+          icon={<ShieldCheck className="w-4 h-4" />}
+          to="/admin/users"
+        />
+        <KpiCard
+          label="AI evaluations"
+          value={num(k.ai_evaluations)}
+          numericValue={k.ai_evaluations}
+          hint={`${k.ai_drafted_plans} AI-drafted plans`}
+          sparkline={s.sparklines.evaluations}
+          icon={<Cpu className="w-4 h-4" />}
+          to="/admin/ai?tab=activity"
+        />
+        <KpiCard
+          label="Follow-ups completed"
+          value={pct(k.follow_up_completion, 0)}
+          hint={`${k.overdue_now} overdue`}
+          sparkline={s.sparklines.completions}
+          tone="ok"
+          icon={<Activity className="w-4 h-4" />}
+          to="/admin/performance"
+        />
+        <KpiCard
+          label="Open escalations"
+          value={num(k.open_escalations)}
+          numericValue={k.open_escalations}
+          hint="Post-discharge SLA"
+          sparkline={s.sparklines.escalations}
+          tone={k.open_escalations ? "alert" : undefined}
+          icon={<AlertTriangle className="w-4 h-4" />}
+          to="/escalations"
+        />
+      </div>
+
+      {/* Primary Graphs First: Dynamic Department Volume & Hospital Activity Trend */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <ChartCard
+          title="Department volume & bed occupancy"
+          subtitle="Live admitted and discharged patients by department"
+          chart={
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ReBarChart data={s.departments} margin={{ top: 10, right: 16, left: -12, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="name" interval={0} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <ReTooltip
+                    contentStyle={{
+                      background: "var(--surface)",
+                      borderColor: "var(--line)",
+                      borderRadius: "12px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  <Bar dataKey="admitted" name="Admitted" fill="#0B9B6C" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="discharged" name="Discharged" fill="#64748B" radius={[6, 6, 0, 0]} />
+                </ReBarChart>
+              </ResponsiveContainer>
+            </div>
+          }
+          table={
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th className="num">Admitted</th>
+                  <th className="num">Discharged</th>
+                  <th className="num">Patients</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.departments.map((d) => (
+                  <tr key={d.id}>
+                    <td>{d.name}</td>
+                    <td className="num">{d.admitted}</td>
+                    <td className="num">{d.discharged}</td>
+                    <td className="num">{d.patients}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          }
+        />
+
+        <ChartCard
+          title="Hospital activity & evaluations trend"
+          subtitle="Live daily admissions, discharges, and AI evaluations in selected range"
+          chart={
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={s.activity_trend} margin={{ top: 10, right: 16, left: -12, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="admAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.35} />
+                      <stop offset="100%" stopColor="#0B9B6C" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="evalAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#64748B" stopOpacity={0.28} />
+                      <stop offset="100%" stopColor="#64748B" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="date" tickFormatter={(d) => String(d).slice(5)} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <ReTooltip
+                    contentStyle={{
+                      background: "var(--surface)",
+                      borderColor: "var(--line)",
+                      borderRadius: "12px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  <Area type="monotone" dataKey="admissions" name="Admissions" stroke="#0B9B6C" strokeWidth={2.4} fill="url(#admAreaGrad)" />
+                  <Area type="monotone" dataKey="evaluations" name="AI evaluations" stroke="#14B8A6" strokeWidth={2} fill="none" />
+                  <Area type="monotone" dataKey="discharges" name="Discharges" stroke="#64748B" strokeWidth={2} fill="url(#evalAreaGrad)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          }
+          table={
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th className="num">Admissions</th>
+                  <th className="num">AI evals</th>
+                  <th className="num">Discharges</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.activity_trend.slice(-14).map((d) => (
+                  <tr key={d.date}>
+                    <td>{d.date}</td>
+                    <td className="num">{d.admissions}</td>
+                    <td className="num">{d.evaluations}</td>
+                    <td className="num">{d.discharges}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          }
+        />
+      </div>
+
+      {/* Secondary Graphs: Users by role & Login activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <ChartCard
+          title="Users by role (active vs inactive)"
+          subtitle="Live account distribution across all 5 clinical and operational roles"
+          chart={
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ReBarChart data={s.users_by_role} margin={{ top: 10, right: 16, left: -12, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="adminBarGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.95} />
+                      <stop offset="100%" stopColor="#14B8A6" stopOpacity={0.78} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="label" interval={0} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <ReTooltip
+                    contentStyle={{
+                      background: "var(--surface)",
+                      borderColor: "var(--line)",
+                      borderRadius: "12px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  <Bar dataKey="active" name="Active" stackId="a" fill="url(#adminBarGrad)" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="inactive" name="Inactive" stackId="a" fill="#94A3B8" radius={[6, 6, 0, 0]} />
+                </ReBarChart>
+              </ResponsiveContainer>
+            </div>
+          }
+          table={
+            <table className="data">
+              <thead><tr><th>Role</th><th className="num">Active</th><th className="num">Inactive</th><th className="num">Total</th></tr></thead>
+              <tbody>
+                {s.users_by_role.map((u) => (
+                  <tr key={u.role}><td>{u.label}</td><td className="num">{u.active}</td><td className="num">{u.inactive}</td><td className="num">{u.total}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          }
+        />
+
+        <ChartCard
+          title="Login activity trend"
+          subtitle="Daily authenticated sessions within the selected date range"
+          chart={
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={s.login_trend} margin={{ top: 10, right: 16, left: -12, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="loginAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.42} />
+                      <stop offset="100%" stopColor="#0B9B6C" stopOpacity={0.03} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="date" tickFormatter={(d) => String(d).slice(5)} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
+                  <ReTooltip
+                    contentStyle={{
+                      background: "var(--surface)",
+                      borderColor: "var(--line)",
+                      borderRadius: "12px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  <Area type="monotone" dataKey="logins" name="Sign-ins" stroke="#0B9B6C" strokeWidth={2.5} fill="url(#loginAreaGrad)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          }
+          table={
+            <table className="data">
+              <thead><tr><th>Date</th><th className="num">Sign-ins</th></tr></thead>
+              <tbody>
+                {s.login_trend.slice(-14).map((d) => (
+                  <tr key={d.date}><td>{d.date}</td><td className="num">{d.logins}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          }
+        />
+      </div>
+
+      {/* Getting started placed below the graphs */}
+      {showSetup && (
         <Section title="Getting started" tour="getting-started">
           <ol className="checklist">
             {[
-              { done: ov.departments.length > 0, text: "Add departments with bed counts", to: "/admin/departments", detail: `${ov.departments.length} configured` },
-              { done: ov.users.total > 5, text: "Create staff accounts across all roles", to: "/admin/users", detail: `${ov.users.total} accounts` },
+              { done: s.departments.length > 0, text: "Add departments with bed counts", to: "/admin/departments", detail: `${s.departments.length} configured` },
+              { done: k.total_users > 5, text: "Create staff accounts across all roles", to: "/admin/users", detail: `${k.total_users} accounts` },
               { done: (guides.data?.length ?? 0) > 0, text: "Upload hospital guidelines for AI grounding", to: "/admin/ai?tab=knowledge", detail: `${guides.data?.length ?? 0} docs` },
-              { done: ov.total_patients > 0, text: "Front Desk admits the first patient", to: "/patients", detail: `${ov.total_patients} patients` },
+              { done: k.total_patients > 0, text: "Front Desk admits the first patient", to: "/patients", detail: `${k.total_patients} patients` },
             ].map((step, i) => (
               <li key={step.text}>
                 <StatusChip status={step.done ? "COMPLETED" : "PENDING"} label={step.done ? "Done" : `Step ${i + 1}`} />
@@ -333,115 +573,27 @@ export function AdminDashboard() {
         </Section>
       )}
 
-      {/* Top KPI row */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3" data-tour="kpis">
-        <KpiCard
-          hero
-          label="Total patients"
-          value={num(ov?.total_patients)}
-          numericValue={ov?.total_patients}
-          hint={`${num(ov?.current_admissions)} admitted · ${num(ov?.discharges)} discharged`}
-          icon={<Users className="w-4 h-4" />}
-          to="/patients"
-        />
-        <KpiCard
-          label="Active users"
-          value={`${ov?.users.active ?? 0}/${ov?.users.total ?? 0}`}
-          hint="Across 5 roles"
-          icon={<ShieldCheck className="w-4 h-4" />}
-          to="/admin/users"
-        />
-        <KpiCard
-          label="AI evaluations"
-          value={num(an?.kpis.ai_evaluations)}
-          numericValue={an?.kpis.ai_evaluations}
-          hint={`${an?.kpis.ai_drafted_plans ?? 0} AI-drafted plans`}
-          icon={<Cpu className="w-4 h-4" />}
-          to="/admin/ai?tab=activity"
-        />
-        <KpiCard
-          label="Follow-ups completed"
-          value={pct(an?.kpis.follow_up_completion, 0)}
-          hint={`${an?.kpis.overdue_now ?? 0} overdue`}
-          tone="ok"
-          icon={<Activity className="w-4 h-4" />}
-          to="/admin/performance"
-        />
-        <KpiCard
-          label="Failed messages"
-          value={s.messaging.failed}
-          numericValue={s.messaging.failed}
-          hint={`Channel: ${s.messaging.channel_mode}`}
-          tone={s.messaging.failed ? "alert" : "ok"}
-          icon={<MessageSquareWarning className="w-4 h-4" />}
-        />
-        <KpiCard
-          label="Open escalations"
-          value={num(an?.kpis.open_escalations)}
-          numericValue={an?.kpis.open_escalations}
-          hint="Post-discharge SLA"
-          tone={an?.kpis.open_escalations ? "alert" : undefined}
-          icon={<AlertTriangle className="w-4 h-4" />}
-          to="/escalations"
-        />
-      </div>
-
-      {/* System Health + Demo Controls */}
+      {/* Departments table + Demo-mode controls */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 space-y-3">
+        <Card className="lg:col-span-2 space-y-3" tour="departments-chart">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <Server className="w-4 h-4 text-role" aria-hidden="true" />
-              <h2 className="text-base font-bold m-0">System health</h2>
+              <Layers className="w-4 h-4 text-role" aria-hidden="true" />
+              <h2 className="text-base font-bold m-0">Departments &amp; patient counts</h2>
             </div>
-            {h && (
-              <StatusChip
-                status={h.status === "ok" ? "COMPLETED" : "OVERDUE"}
-                label={h.status === "ok" ? "All services healthy" : "Degraded"}
-              />
-            )}
+            <Link className="btn small" to="/admin/departments">Manage departments</Link>
           </div>
-          {h ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2">API & Model</div>
-                <div className="font-bold text-sm text-ink mt-0.5 tabular-nums">v{h.version}</div>
-                <div className="text-[11px] text-ink-2 truncate">{h.model_version ?? "Model missing"}</div>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2 inline-flex items-center gap-1"><Database className="w-3 h-3" /> Database</div>
-                <div className="font-bold text-sm text-ink mt-0.5">{h.database.status}</div>
-                <div className="text-[11px] text-ink-2 uppercase">{h.database.dialect}</div>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2">Memory (RSS)</div>
-                <div className="font-bold text-sm text-ink mt-0.5 tabular-nums">{h.memory_rss_mb} MB</div>
-                <div className="text-[11px] text-ink-2">After load: {h.memory_rss_mb_after_model_load ?? "—"} MB</div>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2">Queue depth</div>
-                <div className="font-bold text-sm text-ink mt-0.5 tabular-nums">{h.queue_depth ?? 0}</div>
-                <div className="text-[11px] text-ink-2">Explainer: {h.explainer}</div>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2">Last cron tick</div>
-                <div className="font-bold text-sm text-ink mt-0.5">{h.last_tick_at ? dateTime(h.last_tick_at) : "Never"}</div>
-                <div className="text-[11px] text-ink-2">Channel: {h.channel_mode}</div>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <div className="text-ink-2">Clock offset</div>
-                <div className="font-bold text-sm text-ink mt-0.5 tabular-nums">
-                  {h.clock_offset_seconds ? `${(h.clock_offset_seconds / 3600).toFixed(1)}h ahead` : "0h (Real time)"}
-                </div>
-                <div className="text-[11px] text-ink-2">Email: {h.email_delivery}</div>
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs text-ink-2">Loading health…</p>
-          )}
+          <DataTable
+            rows={s.departments}
+            columns={deptColumns}
+            rowKey={(d) => d.id}
+            searchable
+            searchPlaceholder="Filter departments…"
+            csvFilename="careguard_departments.csv"
+            pageSize={8}
+          />
         </Card>
 
-        {/* Clearly marked Demo-mode controls card */}
         <Card className="border-amber-400/50 bg-[var(--amber-soft)]/30 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -472,141 +624,6 @@ export function AdminDashboard() {
             </Button>
             <Link className="btn small ghost" to="/admin/time-machine">Full Time Machine</Link>
           </div>
-        </Card>
-      </div>
-
-      {/* Charts: Users by role & Login activity trend */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ChartCard
-          title="Users by role (active vs inactive)"
-          subtitle="Live account distribution across all 5 clinical and operational roles"
-          chart={
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <ReBarChart data={s.users_by_role} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="adminBarGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.95} />
-                      <stop offset="100%" stopColor="#14B8A6" stopOpacity={0.78} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
-                  <ReTooltip
-                    contentStyle={{
-                      background: "var(--surface)",
-                      borderColor: "var(--line)",
-                      borderRadius: "12px",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Bar dataKey="active" name="Active" stackId="a" fill="url(#adminBarGrad)" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="inactive" name="Inactive" stackId="a" fill="#94A3B8" radius={[6, 6, 0, 0]} />
-                </ReBarChart>
-              </ResponsiveContainer>
-            </div>
-          }
-          table={
-            <table className="data">
-              <thead><tr><th>Role</th><th className="num">Active</th><th className="num">Inactive</th><th className="num">Total</th></tr></thead>
-              <tbody>
-                {s.users_by_role.map((u) => (
-                  <tr key={u.role}><td>{u.label}</td><td className="num">{u.active}</td><td className="num">{u.inactive}</td><td className="num">{u.total}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          }
-        />
-
-        <ChartCard
-          title="Login activity trend"
-          subtitle="Daily authenticated sessions within the selected date range"
-          chart={
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={s.login_trend} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="loginAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.42} />
-                      <stop offset="100%" stopColor="#0B9B6C" stopOpacity={0.03} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
-                  <XAxis dataKey="date" tickFormatter={(d) => String(d).slice(5)} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
-                  <ReTooltip
-                    contentStyle={{
-                      background: "var(--surface)",
-                      borderColor: "var(--line)",
-                      borderRadius: "12px",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Area type="monotone" dataKey="logins" name="Sign-ins" stroke="#0B9B6C" strokeWidth={2.5} fill="url(#loginAreaGrad)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          }
-          table={
-            <table className="data">
-              <thead><tr><th>Date</th><th className="num">Sign-ins</th></tr></thead>
-              <tbody>
-                {s.login_trend.slice(-14).map((d) => (
-                  <tr key={d.date}><td>{d.date}</td><td className="num">{d.logins}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          }
-        />
-      </div>
-
-      {/* Departments & Messaging channel status */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 space-y-3" tour="departments-chart">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-role" aria-hidden="true" />
-              <h2 className="text-base font-bold m-0">Departments & patient counts</h2>
-            </div>
-            <Link className="btn small" to="/admin/departments">Manage departments</Link>
-          </div>
-          <DataTable
-            rows={s.departments}
-            columns={deptColumns}
-            rowKey={(d) => d.id}
-            searchable
-            searchPlaceholder="Filter departments…"
-            csvFilename="careguard_departments.csv"
-            pageSize={8}
-          />
-        </Card>
-
-        <Card className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold m-0">Messaging channel</h2>
-            <StatusChip status={s.messaging.failed > 0 ? "OVERDUE" : "COMPLETED"} label={s.messaging.channel_mode} />
-          </div>
-          <dl className="kv text-xs">
-            <dt>Total scheduled</dt><dd>{s.messaging.total_scheduled}</dd>
-            <dt>Sent / delivered</dt><dd>{s.messaging.sent}</dd>
-            <dt>Pending</dt><dd>{s.messaging.pending}</dd>
-            <dt>Failed</dt><dd className={s.messaging.failed ? "overdue-flag" : ""}>{s.messaging.failed}</dd>
-            <dt>Simulated events</dt><dd>{s.messaging.simulated_events}</dd>
-          </dl>
-          {s.messaging.recent_failed.length > 0 ? (
-            <div className="space-y-1.5 pt-2 border-t border-[color:var(--line)]">
-              <div className="text-xs font-semibold text-[var(--red-text)]">Recent failures</div>
-              {s.messaging.recent_failed.slice(0, 4).map((m) => (
-                <div key={m.id} className="text-xs rounded-xl bg-[var(--red-soft)] p-2">
-                  <div className="font-semibold">{m.channel} · {m.template_key}</div>
-                  <div className="text-[11px] opacity-80">{m.error}</div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-ink-2 m-0 pt-2 border-t border-[color:var(--line)]">No failed messages in this window.</p>
-          )}
         </Card>
       </div>
 

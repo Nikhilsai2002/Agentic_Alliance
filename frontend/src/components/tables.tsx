@@ -12,8 +12,18 @@ export function PatientCell({ e }: { e: EncounterSummary }) {
   );
 }
 
-/** Clinical list: risk, readiness, plan, status. Row click opens the patient record. */
-export function EncounterTable({ rows, empty = "No patients match.", showPlan = true }: { rows: EncounterSummary[]; empty?: string; showPlan?: boolean }) {
+/** Clinical list: risk, readiness, plan, status. Row click opens the patient record unless readOnly. */
+export function EncounterTable({
+  rows,
+  empty = "No patients match.",
+  showPlan = true,
+  readOnly = false,
+}: {
+  rows: EncounterSummary[];
+  empty?: string;
+  showPlan?: boolean;
+  readOnly?: boolean;
+}) {
   const nav = useNavigate();
   if (!rows.length) return <Empty title={empty} />;
   return (
@@ -27,8 +37,13 @@ export function EncounterTable({ rows, empty = "No patients match.", showPlan = 
         </thead>
         <tbody>
           {rows.map((e) => (
-            <tr key={e.id} className="clickable" onClick={() => nav(`/patients/${e.id}`)}
-                onKeyDown={(k) => k.key === "Enter" && nav(`/patients/${e.id}`)} tabIndex={0}>
+            <tr
+              key={e.id}
+              className={readOnly ? undefined : "clickable"}
+              onClick={readOnly ? undefined : () => nav(`/patients/${e.id}`)}
+              onKeyDown={readOnly ? undefined : (k) => k.key === "Enter" && nav(`/patients/${e.id}`)}
+              tabIndex={readOnly ? undefined : 0}
+            >
               <td><PatientCell e={e} /></td>
               <td>{e.department.name}</td>
               <td><RiskBadge band={e.risk?.band} probability={e.risk?.probability} /></td>

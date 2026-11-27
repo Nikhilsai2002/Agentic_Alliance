@@ -171,11 +171,7 @@ export function KpiCard({
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {sparkline ? (
-            <Sparkline points={sparkline} tone={tone} />
-          ) : (
-            <Sparkline points={[2, 4, 3, 6, 5, 8]} tone={tone} />
-          )}
+          {sparkline && sparkline.length >= 2 && <Sparkline points={sparkline} tone={tone} />}
           {to && (
             <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-role">
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />

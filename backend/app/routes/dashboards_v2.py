@@ -168,6 +168,87 @@ def admin_summary(
             day_counts[key] += 1
     login_trend = [{"date": k, "logins": v} for k, v in sorted(day_counts.items())]
 
+    # Live dynamic KPIs, activity trend, and sparklines filtered by window & department
+    scoped_enc_q = select(Encounter)
+    if department_id:
+        scoped_enc_q = scoped_enc_q.where(Encounter.department_id == department_id)
+    scoped_encs = list(db.scalars(scoped_enc_q))
+    scoped_enc_ids = {e.id for e in scoped_encs}
+
+    scoped_patients_count = len({e.patient_id for e in scoped_encs}) if department_id else len(
+        list(db.scalars(select(Patient.id)))
+    )
+    admitted_now = sum(1 for e in scoped_encs if e.status == EncounterStatus.ADMITTED)
+    discharged_total = sum(1 for e in scoped_encs if e.status == EncounterStatus.DISCHARGED)
+    window_admissions = [e for e in scoped_encs if _in_window(e.admitted_at, start, end)]
+    window_discharges = [e for e in scoped_encs if _in_window(e.discharged_at, start, end)]
+
+    window_evals = [
+        rp
+        for rp in db.scalars(select(RiskPrediction))
+        if rp.encounter_id in scoped_enc_ids and _in_window(rp.created_at, start, end)
+    ]
+    ai_drafted_count = len(
+        {
+            c.encounter_id
+            for c in db.scalars(select(ClinicalReview))
+            if c.encounter_id in scoped_enc_ids and _in_window(c.created_at, start, end)
+        }
+    )
+    scoped_ivs = [
+        iv for iv in db.scalars(select(Intervention)) if iv.encounter_id in scoped_enc_ids
+    ]
+    window_ivs = [iv for iv in scoped_ivs if _in_window(iv.created_at, start, end)] or scoped_ivs
+    completed_ivs = [iv for iv in window_ivs if workflow.display_status(iv) == "COMPLETED"]
+    overdue_ivs = [iv for iv in scoped_ivs if workflow.display_status(iv) == "OVERDUE"]
+    follow_up_completion = (len(completed_ivs) / len(window_ivs)) if window_ivs else None
+
+    scoped_escs = [
+        esc
+        for esc in db.scalars(select(Escalation))
+        if esc.encounter_id in scoped_enc_ids
+    ]
+    open_escs = [esc for esc in scoped_escs if esc.status != EscalationStatus.RESOLVED]
+
+    # Build day-by-day activity map across [start, end]
+    activity_map: dict[str, dict[str, int]] = {
+        d_key: {
+            "admissions": 0,
+            "discharges": 0,
+            "evaluations": 0,
+            "completions": 0,
+            "escalations": 0,
+            "logins": day_counts[d_key],
+        }
+        for d_key in day_counts
+    }
+    for e in window_admissions:
+        k = e.admitted_at.date().isoformat()
+        if k in activity_map:
+            activity_map[k]["admissions"] += 1
+    for e in window_discharges:
+        if e.discharged_at:
+            k = e.discharged_at.date().isoformat()
+            if k in activity_map:
+                activity_map[k]["discharges"] += 1
+    for rp in window_evals:
+        k = rp.created_at.date().isoformat()
+        if k in activity_map:
+            activity_map[k]["evaluations"] += 1
+    for iv in scoped_ivs:
+        if iv.completed_at:
+            k = iv.completed_at.date().isoformat()
+            if k in activity_map:
+                activity_map[k]["completions"] += 1
+    for esc in scoped_escs:
+        k = esc.opened_at.date().isoformat()
+        if k in activity_map:
+            activity_map[k]["escalations"] += 1
+
+    sorted_days = sorted(activity_map.keys())
+    activity_trend = [{"date": k, **activity_map[k]} for k in sorted_days]
+    tail_days = sorted_days[-14:]
+
     sched = list(
         db.scalars(
             select(ScheduledMessage).where(
@@ -189,6 +270,27 @@ def admin_summary(
     return {
         "generated_at": present.iso(clock.now()),
         "window": {"start": present.iso(start), "end": present.iso(end), "days": days},
+        "kpis": {
+            "total_patients": scoped_patients_count,
+            "admitted_now": admitted_now,
+            "discharged_total": discharged_total,
+            "admissions_in_window": len(window_admissions),
+            "active_users": sum(1 for u in users if u.is_active),
+            "total_users": len(users),
+            "ai_evaluations": len(window_evals),
+            "ai_drafted_plans": ai_drafted_count,
+            "follow_up_completion": follow_up_completion,
+            "overdue_now": len(overdue_ivs),
+            "open_escalations": len(open_escs),
+        },
+        "sparklines": {
+            "patients": [activity_map[d]["admissions"] for d in tail_days],
+            "logins": [activity_map[d]["logins"] for d in tail_days],
+            "evaluations": [activity_map[d]["evaluations"] for d in tail_days],
+            "completions": [activity_map[d]["completions"] for d in tail_days],
+            "escalations": [activity_map[d]["escalations"] for d in tail_days],
+        },
+        "activity_trend": activity_trend,
         "users_by_role": by_role,
         "departments": depts_out,
         "recent_audit": recent_audit,

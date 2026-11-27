@@ -447,7 +447,11 @@ function GlobalSearch({ role }: { role: Role }) {
                     onClick={() => {
                       setOpen(false);
                       setQ("");
-                      nav(role === "clinician" ? `/patients/${e.id}?tab=discharge` : `/patients/${e.id}`);
+                      if (role === "admin") {
+                        nav(`/patients?search=${encodeURIComponent(e.patient.mrn)}`);
+                      } else {
+                        nav(role === "clinician" ? `/patients/${e.id}?tab=discharge` : `/patients/${e.id}`);
+                      }
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl hover:bg-surface-2 transition-colors flex items-center justify-between gap-2"
                   >
@@ -517,7 +521,7 @@ function Shell({ health }: { health: Health }) {
   const { user, loading, logout, setTourCompleted } = useAuth();
   const { reducedMotion } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
@@ -534,7 +538,6 @@ function Shell({ health }: { health: Health }) {
 
   if (loading) return null;
   const roleNav = user ? NAV[user.role] : null;
-  const all: Role[] = ["admin", "front_desk", "clinician", "coordinator", "leader"];
 
   if (!user) {
     return (
@@ -584,32 +587,42 @@ function Shell({ health }: { health: Health }) {
 
         <aside
           aria-label="Main navigation"
+          aria-hidden={!sidebarOpen && !menuOpen ? undefined : false}
           className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 lg:z-20 h-screen lg:h-[100dvh] flex flex-col bg-[var(--sidebar-bg)] text-slate-200 border-r border-slate-800/40 transition-all duration-200 shrink-0 ${
-            menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${collapsed ? "w-[74px]" : "w-[248px]"}`}
+            menuOpen ? "translate-x-0 w-[240px]" : "-translate-x-full lg:translate-x-0"
+          } ${sidebarOpen ? "lg:w-[240px]" : "lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none"}`}
         >
-          {/* Sidebar Brand Header matching Reference Image 2 */}
-          <div className={`h-16 flex items-center gap-2.5 px-4 border-b border-white/10 shrink-0 ${collapsed ? "justify-center px-2" : ""}`}>
-            <NavLink to="/" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-2.5 no-underline">
-              <span className="w-9 h-9 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm shrink-0">
-                <HeartPulse className="w-5 h-5" aria-hidden="true" />
+          {/* Sidebar Brand Header with Close / Hide control */}
+          <div className="h-14 flex items-center justify-between gap-2 px-4 border-b border-white/10 shrink-0">
+            <NavLink to="/" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-2.5 no-underline min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm shrink-0">
+                <HeartPulse className="w-4 h-4" aria-hidden="true" />
               </span>
-              {!collapsed && (
-                <span className="font-extrabold text-base tracking-tight text-white">
-                  CareGuard<span className="text-[#34D399]">+</span>
-                </span>
-              )}
+              <span className="font-extrabold text-base tracking-tight text-white truncate">
+                CareGuard<span className="text-[#34D399]">+</span>
+              </span>
             </NavLink>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setSidebarOpen(false);
+              }}
+              aria-label="Close sidebar"
+              title="Close sidebar"
+              className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white shrink-0"
+            >
+              <X className="w-4 h-4 lg:hidden" aria-hidden="true" />
+              <PanelLeftClose className="w-4 h-4 hidden lg:block" aria-hidden="true" />
+            </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-5">
+          <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
             {roleNav!.groups.map((g) => (
-              <div key={g.title} className="space-y-1">
-                {!collapsed && (
-                  <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    {g.title}
-                  </div>
-                )}
+              <div key={g.title} className="space-y-0.5">
+                <div className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {g.title}
+                </div>
                 {g.items.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -618,17 +631,16 @@ function Shell({ health }: { health: Health }) {
                       to={item.to}
                       end
                       onClick={() => setMenuOpen(false)}
-                      title={collapsed ? item.label : undefined}
                       className={({ isActive }) =>
-                        `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold no-underline transition-all ${
+                        `flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-[13px] font-semibold no-underline transition-all ${
                           isActive
                             ? "bg-[#0B9B6C] text-white shadow-sm"
                             : "text-slate-300 hover:bg-white/10 hover:text-white"
-                        } ${collapsed ? "justify-center px-2" : ""}`
+                        }`
                       }
                     >
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                      <span className="truncate">{item.label}</span>
                     </NavLink>
                   );
                 })}
@@ -636,42 +648,21 @@ function Shell({ health }: { health: Health }) {
             ))}
           </div>
 
-          {/* Bottom Stethoscope Watermark + Need Help Card matching Reference Image 2 */}
-          {!collapsed && (
-            <div className="px-3 pb-2 space-y-2.5 relative overflow-hidden">
-              <div className="flex items-center justify-center py-1 pointer-events-none opacity-25" aria-hidden="true">
-                <Stethoscope className="w-12 h-12 text-emerald-300" />
-              </div>
-              <div className="rounded-2xl bg-[var(--sidebar-card)] border border-white/10 p-3.5 space-y-2">
-                <div className="text-xs font-bold text-white">Need Help?</div>
-                <p className="text-[11px] text-slate-300 leading-snug m-0">
-                  Walk through your role workspace with our guided tour.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setTourOpen(true);
-                  }}
-                  className="w-full py-1.5 px-3 rounded-xl bg-[#DDF4EA] text-[#077D57] hover:bg-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Guided Tour</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="p-3 border-t border-white/10 hidden lg:flex items-center justify-between">
-            {!collapsed && <span className="text-[11px] font-semibold text-slate-400 truncate">{roleNav!.accentLabel}</span>}
+          <div className="px-3 py-2.5 border-t border-white/10 space-y-2 shrink-0">
             <button
               type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white ml-auto"
+              onClick={() => {
+                setMenuOpen(false);
+                setTourOpen(true);
+              }}
+              className="w-full py-1.5 px-3 rounded-xl bg-[#DDF4EA] text-[#077D57] hover:bg-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5"
             >
-              {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Guided Tour</span>
             </button>
+            <div className="text-center text-[11px] font-semibold text-slate-400 truncate">
+              {roleNav!.accentLabel}
+            </div>
           </div>
         </aside>
 
@@ -688,7 +679,28 @@ function Shell({ health }: { health: Health }) {
               <Menu className="w-4 h-4" />
             </button>
 
-            <NavLink to="/" className="inline-flex lg:hidden items-center gap-2 no-underline shrink-0">
+            <button
+              type="button"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 shrink-0 text-xs font-semibold"
+              aria-expanded={sidebarOpen}
+              aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              onClick={() => setSidebarOpen((o) => !o)}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4 text-ink-2" aria-hidden="true" />
+              ) : (
+                <>
+                  <PanelLeftOpen className="w-4 h-4 text-[#0B9B6C]" aria-hidden="true" />
+                  <span>Menu</span>
+                </>
+              )}
+            </button>
+
+            <NavLink
+              to="/"
+              className={`items-center gap-2 no-underline shrink-0 ${sidebarOpen ? "inline-flex lg:hidden" : "inline-flex"}`}
+            >
               <span className="w-8 h-8 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm">
                 <HeartPulse className="w-4 h-4" aria-hidden="true" />
               </span>
@@ -804,7 +816,7 @@ function Shell({ health }: { health: Health }) {
                   <Route path="/clinician" element={<Navigate to="/doctor" replace />} />
                   <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
                   <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator", "front_desk"]}><PatientsPage /></Guard>} />
-                  <Route path="/patients/:id" element={<Guard roles={all}><PatientRecord /></Guard>} />
+                  <Route path="/patients/:id" element={<Guard roles={["clinician", "coordinator", "front_desk"]}><PatientRecord /></Guard>} />
                   <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator", "leader"]}><EscalationsPage /></Guard>} />
                   <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
                   <Route path="/handovers" element={<Guard roles={["coordinator", "admin"]}><HandoversPage /></Guard>} />

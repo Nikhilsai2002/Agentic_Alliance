@@ -74,7 +74,7 @@ def list_encounters(
 
 @router.get("/api/encounters/{encounter_id}")
 def encounter_detail(encounter_id: int, db: Session = Depends(get_db),
-                     user: User = Depends(require_role(*STAFF, Role.FRONT_DESK))):
+                     user: User = Depends(require_role(Role.CLINICIAN, Role.COORDINATOR, Role.FRONT_DESK))):
     enc = get_encounter(db, encounter_id, user)
     if user.role == Role.FRONT_DESK:
         return present.front_desk_detail(db, enc)
@@ -85,7 +85,7 @@ def encounter_detail(encounter_id: int, db: Session = Depends(get_db),
 
 @router.get("/api/briefs/{encounter_id}")
 def brief(encounter_id: int, db: Session = Depends(get_db),
-          user: User = Depends(require_role(*STAFF))):
+          user: User = Depends(require_role(Role.CLINICIAN, Role.COORDINATOR))):
     """U08 30-second Clinical Brief: same stored data as the record, compact."""
     d = encounter_detail(encounter_id, db, user)
     return {k: d[k] for k in ("id", "encounter_code", "patient", "department", "status",

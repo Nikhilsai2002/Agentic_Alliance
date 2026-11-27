@@ -26,6 +26,7 @@ const FILTER_KEYS = ["search", "status", "band", "department_id", "readiness", "
 export function PatientsPage() {
   const { user } = useAuth();
   const fd = user?.role === "front_desk";
+  const isAdmin = user?.role === "admin";
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(k) ?? "";
   const page = Number(params.get("page") ?? "1") || 1;
@@ -53,8 +54,15 @@ export function PatientsPage() {
 
   return (
     <>
-      <PageHeader title="Patients" subtitle="Every encounter you can access, highest predicted risk first. Select a row to open the full patient record."
-                  actions={user?.role === "front_desk" && <Link className="btn primary" to="/admissions/new">+ Admit patient</Link>} />
+      <PageHeader
+        title="Patients"
+        subtitle={
+          isAdmin
+            ? "Hospital encounter directory with filters. Individual patient clinical records are restricted to care teams."
+            : "Every encounter you can access, highest predicted risk first. Select a row to open the full patient record."
+        }
+        actions={user?.role === "front_desk" && <Link className="btn primary" to="/admissions/new">+ Admit patient</Link>}
+      />
       {user?.role === "front_desk" && <ImportCard onDone={reload} />}
       <Section title={data ? `${data.total} encounters` : "Encounters"}
                actions={active.length > 0 && <button className="btn small" onClick={() => { setSearch(""); setParams({}, { replace: true }); }}>Clear all filters</button>}>
@@ -101,10 +109,17 @@ export function PatientsPage() {
         </form>
         {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : (
           <>
-            {fd ? <IntakeTable rows={data!.items} empty={active.length ? "No patients match these filters." : "No patients yet. Use + Admit patient or import a CSV."} /> : <EncounterTable rows={data!.items}
-                            empty={active.length ? "No patients match these filters." : (user?.role === "admin" || user?.role === "clinician")
-                              ? "No patients yet. Use + New admission (or import a CSV) to add the first one."
-                              : "No patients yet. Front Desk admits patients."} />}
+            {fd ? (
+              <IntakeTable rows={data!.items} empty={active.length ? "No patients match these filters." : "No patients yet. Use + Admit patient or import a CSV."} />
+            ) : (
+              <EncounterTable
+                rows={data!.items}
+                readOnly={isAdmin}
+                empty={active.length ? "No patients match these filters." : user?.role === "clinician"
+                  ? "No patients yet. Front Desk admits and assigns patients."
+                  : "No patients yet. Front Desk admits patients."}
+              />
+            )}
             <div className="row" style={{ marginTop: 12 }}>
               <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
               <span className="muted">Page {page} of {pages}</span>
