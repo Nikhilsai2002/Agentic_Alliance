@@ -21,6 +21,7 @@ import {
   Stethoscope,
 } from "lucide-react";
 import { api, useApi } from "../../api";
+import { useAuth } from "../../auth";
 import { DashboardToolbar } from "../../components/DashboardToolbar";
 import {
   Button,
@@ -228,6 +229,7 @@ function SlaRing({ pctValue, breached, hours }: { pctValue: number; breached: bo
 }
 
 export function DoctorDashboard() {
+  const { user } = useAuth();
   const nav = useNavigate();
   const [range, setRange] = useState<DateRangeValue>({ preset: "30d", startDate: "", endDate: "" });
   const [departmentId, setDepartmentId] = useState("");
@@ -359,7 +361,7 @@ export function DoctorDashboard() {
         onRangeChange={setRange}
         departmentId={departmentId}
         onDepartmentChange={setDepartmentId}
-        departments={depts.data}
+        departments={user?.role === "admin" ? depts.data : undefined}
         lastUpdated={summary.lastUpdated}
         onRefresh={() => {
           summary.reload();

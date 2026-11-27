@@ -27,6 +27,7 @@ export function PatientsPage() {
   const { user } = useAuth();
   const fd = user?.role === "front_desk";
   const isAdmin = user?.role === "admin";
+  const showDeptFilter = user?.role !== "clinician" && user?.role !== "coordinator";
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(k) ?? "";
   const page = Number(params.get("page") ?? "1") || 1;
@@ -99,12 +100,14 @@ export function PatientsPage() {
               </label>
             </>
           )}
-          <label className="field"><span>Department</span>
-            <select value={get("department_id")} onChange={(e) => setFilter("department_id", e.target.value)}>
-              <option value="">All</option>
-              {depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </label>
+          {showDeptFilter && (
+            <label className="field"><span>Department</span>
+              <select value={get("department_id")} onChange={(e) => setFilter("department_id", e.target.value)}>
+                <option value="">All</option>
+                {depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
+          )}
           <button className="btn" type="submit">Search</button>
         </form>
         {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : (

@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Bar, BarChart as ReBarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, CalendarCheck2, CheckCircle2, ClipboardCheck, Clock, Users } from "lucide-react";
 import { useApi } from "../../api";
+import { useAuth } from "../../auth";
 import { DashboardToolbar } from "../../components/DashboardToolbar";
 import {
   Card,
@@ -58,6 +59,7 @@ function DueList({ items, empty }: { items: Due[]; empty: string }) {
 }
 
 export function CoordinatorDashboard() {
+  const { user } = useAuth();
   const nav = useNavigate();
   const [range, setRange] = useState<DateRangeValue>({ preset: "30d", startDate: "", endDate: "" });
   const [departmentId, setDepartmentId] = useState("");
@@ -95,7 +97,7 @@ export function CoordinatorDashboard() {
         onRangeChange={setRange}
         departmentId={departmentId}
         onDepartmentChange={setDepartmentId}
-        departments={depts.data}
+        departments={user?.role === "admin" ? depts.data : undefined}
         lastUpdated={lastUpdated}
         onRefresh={() => {
           reload();

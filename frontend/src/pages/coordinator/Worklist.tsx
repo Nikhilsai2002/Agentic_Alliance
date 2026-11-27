@@ -48,6 +48,7 @@ const ACTIVITY_LABEL: Record<string, string> = {
 /** Filters live in the URL so dashboard KPI cards can deep-link (e.g. ?activity=overdue). */
 export function WorklistPage() {
   const { user } = useAuth();
+  const showDeptFilter = user?.role !== "coordinator" && user?.role !== "clinician";
   const [params, setParams] = useSearchParams();
   const band = params.get("band") ?? "";
   const dept = params.get("department_id") ?? "";
@@ -84,10 +85,12 @@ export function WorklistPage() {
             <select value={band} onChange={(e) => setBand(e.target.value)}>
               <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
             </select></label>
-          <label className="field"><span>Department</span>
-            <select value={dept} onChange={(e) => setDept(e.target.value)}>
-              <option value="">All</option>{depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select></label>
+          {showDeptFilter && (
+            <label className="field"><span>Department</span>
+              <select value={dept} onChange={(e) => setDept(e.target.value)}>
+                <option value="">All</option>{depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select></label>
+          )}
           <label className="field"><span>Activities</span>
             <select value={activity} onChange={(e) => setActivity(e.target.value)}>
               <option value="">All patients</option>
