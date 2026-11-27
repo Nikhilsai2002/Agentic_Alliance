@@ -9,6 +9,10 @@ const DEMO_ACCOUNTS = [
   ["Leadership", "leader@careguard.demo"],
 ] as const;
 
+// TEMPORARY (demo only): role buttons also fill the shared demo password.
+// Remove before any real use, together with the demo default in backend/app/seed.py.
+const DEMO_PASSWORD = "CareGuard-Demo-2026";
+
 export function LoginPage({ demoMode }: { demoMode: boolean }) {
   const { login } = useAuth();
   const [email, setEmail] = useState("");
@@ -50,10 +54,10 @@ export function LoginPage({ demoMode }: { demoMode: boolean }) {
       </form>
       {demoMode && (
         <div className="demo-accounts">
-          <p className="muted">Demo accounts (synthetic). Password is shared with the team separately.</p>
+          <p className="muted">Demo accounts (synthetic data). Choose a role to fill in its email and password, then select Sign in.</p>
           <div className="chip-row">
             {DEMO_ACCOUNTS.map(([label, addr]) => (
-              <button key={addr} type="button" className="chip" onClick={() => setEmail(addr)}>
+              <button key={addr} type="button" className="chip" onClick={() => { setEmail(addr); setPassword(DEMO_PASSWORD); }}>
                 {label}
               </button>
             ))}
