@@ -23,26 +23,17 @@ DEPARTMENTS = {
     "General Medicine": "All other admissions",
 }
 
+# Exactly one account per role. The administrator creates every other user
+# (any role, any department) from Users and roles.
 # (email, full name, role, department, senior, settings attribute for password)
 DEMO_USERS = [
-    ("admin@careguard.demo", "Admin (demo)", Role.ADMIN, None, False, "seed_admin_password"),
-    ("dr.rao@careguard.demo", "Dr. Rao (demo clinician)", Role.CLINICIAN, None, False,
+    ("admin@careguard.demo", "Admin", Role.ADMIN, None, False, "seed_admin_password"),
+    ("dr.rao@careguard.demo", "Dr. Rao", Role.CLINICIAN, None, False,
      "seed_clinician_password"),
-    ("dr.iyer@careguard.demo", "Dr. Iyer (demo senior clinician)", Role.CLINICIAN, None, True,
-     "seed_clinician_password"),
-    ("coord.anita@careguard.demo", "Anita (demo coordinator)", Role.COORDINATOR, None, False,
+    ("coord.anita@careguard.demo", "Anita", Role.COORDINATOR, None, False,
      "seed_coordinator_password"),
-    ("leader@careguard.demo", "Hospital lead (demo)", Role.LEADER, None, False,
+    ("leader@careguard.demo", "Hospital Lead", Role.LEADER, None, False,
      "seed_leader_password"),
-    # Department-scoped staff (see only their department)
-    ("dr.ravi@careguard.demo", "Dr. Ravi (Cardiology)", Role.CLINICIAN, "Cardiology", False,
-     "seed_clinician_password"),
-    ("dr.priya@careguard.demo", "Dr. Priya (Neurology)", Role.CLINICIAN, "Neurology", False,
-     "seed_clinician_password"),
-    ("suresh@careguard.demo", "Suresh (Cardiology coordinator)", Role.COORDINATOR, "Cardiology",
-     False, "seed_coordinator_password"),
-    ("karthik@careguard.demo", "Karthik (General Medicine coordinator)", Role.COORDINATOR,
-     "General Medicine", False, "seed_coordinator_password"),
 ]
 
 

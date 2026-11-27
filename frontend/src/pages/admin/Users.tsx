@@ -4,7 +4,7 @@ import { useAuth } from "../../auth";
 import { Dialog, ErrorBox, Field, Loading, PageHeader, Section, StatusChip, useToast } from "../../components/ui";
 import type { Department, StaffUser } from "../../types";
 
-const ROLES = [["clinician", "Clinician"], ["coordinator", "Care coordinator"], ["leader", "Hospital leadership"], ["admin", "Administrator"]] as const;
+const ROLES = [["admin", "Admin"], ["clinician", "Clinician"], ["coordinator", "Care coordinator"], ["leader", "Leadership"]] as const;
 const roleLabel = (r: string) => ROLES.find(([k]) => k === r)?.[1] ?? r;
 
 interface Form { id?: number; email: string; full_name: string; role: StaffUser["role"]; department_id: string; is_senior: boolean; is_active: boolean; password: string }
@@ -64,7 +64,7 @@ export function UsersPage() {
   const self = form?.id === me?.id;
   return (
     <>
-      <PageHeader title="Users and roles" subtitle="Add staff, assign a role and department, and activate or deactivate accounts. Staff with a department see only that department's patients."
+      <PageHeader title="Users and roles" subtitle="There are four roles: Admin, Clinician, Care coordinator and Leadership. As Admin you create every account, assign its role and department, and activate or deactivate it. Staff with a department see only that department's patients."
                   actions={<button className="btn primary" onClick={openNew}>+ Add user</button>} />
       {users.loading && !users.data ? <Loading /> : users.error ? <ErrorBox message={users.error} onRetry={users.reload} /> : (
         <Section title={`${rows.length} users`} actions={
@@ -79,17 +79,17 @@ export function UsersPage() {
                 {rows.map((u) => (
                   <tr key={u.id}>
                     <td><span className="cell-strong">{u.full_name}</span><span className="cell-sub">{u.email}</span></td>
-                    <td>{roleLabel(u.role)}{u.is_senior && <span className="cell-sub">Senior (escalation level 2)</span>}</td>
+                    <td>{roleLabel(u.role)}</td>
                     <td>{u.department}</td>
                     <td><StatusChip status={u.is_active ? "COMPLETED" : "CANCELLED"} label={u.is_active ? "Active" : "Inactive"} /></td>
-                    <td className="row">
+                    <td><div className="row">
                       <button className="btn small" onClick={() => openEdit(u)}>Edit</button>
                       {u.id !== me?.id && (
                         <button className={`btn small ${u.is_active ? "danger" : ""}`} onClick={() => toggleActive(u)}>
                           {u.is_active ? "Deactivate" : "Activate"}
                         </button>
                       )}
-                    </td>
+                    </div></td>
                   </tr>
                 ))}
               </tbody>
@@ -120,9 +120,6 @@ export function UsersPage() {
                 </select>
               </Field>
             </div>
-            {form.role === "clinician" && (
-              <label className="check"><input type="checkbox" checked={form.is_senior} onChange={(e) => setForm({ ...form, is_senior: e.target.checked })} /> Senior clinician (receives escalations that pass their SLA)</label>
-            )}
             {form.id && !self && (
               <label className="check"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Active</label>
             )}

@@ -48,7 +48,7 @@ const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[
   ] },
 };
 
-const ROLE_LABEL: Record<Role, string> = { admin: "Administrator", clinician: "Clinician", coordinator: "Care coordinator", leader: "Hospital leadership" };
+const ROLE_LABEL: Record<Role, string> = { admin: "Admin", clinician: "Clinician", coordinator: "Care coordinator", leader: "Leadership" };
 
 function SimulatedTimeBanner({ health }: { health: Health }) {
   if (!health.clock_offset_seconds) return null;

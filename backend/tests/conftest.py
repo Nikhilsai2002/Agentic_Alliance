@@ -22,6 +22,15 @@ from app.seed import DEMO_DEFAULT_PASSWORD, seed_reference  # noqa: E402
 Base.metadata.create_all(engine)
 with SessionLocal() as _s:
     seed_reference(_s)
+    # Department-scoped staff are created by an admin in the real app; tests add two directly.
+    from app.models import Department, Role, User  # noqa: E402
+    from app.security import hash_password  # noqa: E402
+
+    _cardio = _s.query(Department).filter_by(name="Cardiology").one()
+    for _email, _name, _role in (("dr.ravi@careguard.demo", "Dr. Ravi", Role.CLINICIAN),
+                                 ("suresh@careguard.demo", "Suresh", Role.COORDINATOR)):
+        _s.add(User(email=_email, full_name=_name, role=_role, department_id=_cardio.id,
+                    password_hash=hash_password(DEMO_DEFAULT_PASSWORD)))
     _s.commit()
 
 EMAILS = {

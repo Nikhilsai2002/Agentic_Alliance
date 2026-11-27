@@ -178,9 +178,9 @@ export function Field({ label, children, hint, error }: { label: string; childre
 }
 
 /* ---------------------------------------------------------------- charts
-   Palette validated with the dataviz validator (light surface): series-1 #257de0,
-   series-2 #f47230 (contrast WARN -> every bar carries a visible value label and
-   each chart has a table view next to it). */
+   Palette validated with the dataviz validator (light surface): series-1 emerald #059669,
+   series-2 blue #257de0 — all checks pass. Every bar still carries a visible value label
+   and each chart has a table view next to it. */
 export interface BarDatum { label: string; value: number | null; note?: string }
 
 export function BarChart({ data, format, max, ariaLabel }: { data: BarDatum[]; format: (v: number) => string; max?: number; ariaLabel: string }) {

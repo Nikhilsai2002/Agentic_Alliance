@@ -48,10 +48,10 @@ export function DepartmentsPage() {
                     <td className="num">{d.patients}</td>
                     <td className="num">{d.staff}</td>
                     <td><StatusChip status={d.is_active ? "COMPLETED" : "CANCELLED"} label={d.is_active ? "Active" : "Inactive"} /></td>
-                    <td className="row">
+                    <td><div className="row">
                       <button className="btn small" onClick={() => setViewing(d)}>View</button>
                       <button className="btn small" onClick={() => { setErr(null); setForm({ id: d.id, name: d.name, description: d.description ?? "", is_active: d.is_active }); }}>Edit</button>
-                    </td>
+                    </div></td>
                   </tr>
                 ))}
               </tbody>
