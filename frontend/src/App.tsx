@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Tour } from "./components/Tour";
+import { tourSteps } from "./tourSteps";
 import type { Health } from "./api";
 import { useApi } from "./api";
 import { AuthProvider, useAuth, type Role } from "./auth";
@@ -44,7 +46,7 @@ const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[
   leader: { home: "/leadership", groups: [
     { title: "Performance", items: [
       { to: "/leadership", label: "Overview" }, { to: "/model", label: "Model performance" },
-      { to: "/tuner", label: "Threshold tuner" }] },
+      { to: "/tuner", label: "Threshold tuner" }, { to: "/escalations", label: "Escalations" }] },
   ] },
 };
 
@@ -88,10 +90,47 @@ function NotificationsBell() {
   return <NavLink to="/escalations" className="badge band-high" title="Unread notifications">{data.unread} new</NavLink>;
 }
 
-function Shell({ health }: { health: Health }) {
-  const { user, loading, logout } = useAuth();
-  const [menuOpen, setMenuOpen] = useState(false);
+/** Scroll to #section links (e.g. KPI cards on the leadership page); otherwise to the top. */
+function ScrollManager() {
   const loc = useLocation();
+  useEffect(() => {
+    if (!loc.hash) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    const id = decodeURIComponent(loc.hash.slice(1));
+    let tries = 0;
+    const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const t = setInterval(() => {
+      const el = document.getElementById(id);
+      if (el || ++tries > 30) {
+        clearInterval(t);
+        el?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+      }
+    }, 100);
+    return () => clearInterval(t);
+  }, [loc.pathname, loc.hash]);
+  return null;
+}
+
+function Shell({ health }: { health: Health }) {
+  const { user, loading, logout, setTourCompleted } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const loc = useLocation();
+
+  // First login for this user: start the guide. Completion is stored on the server per user.
+  useEffect(() => {
+    if (user && !user.tour_completed) setTourOpen(true);
+    if (!user) setTourOpen(false);
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function closeTour() {
+    setTourOpen(false);
+    // Finishing or skipping both count: the same user is not shown the guide again.
+    if (user && !user.tour_completed) setTourCompleted(true).catch(() => {});
+  }
+
   if (loading) return null;
   const nav = user ? NAV[user.role] : null;
   const all: Role[] = ["admin", "clinician", "coordinator", "leader"];
@@ -106,7 +145,11 @@ function Shell({ health }: { health: Health }) {
         {user && (
           <>
             {(user.role === "clinician" || user.role === "admin") && <NotificationsBell />}
-            <span className="who">{user.full_name}<small>{ROLE_LABEL[user.role]}</small></span>
+            {/* Department-scoped staff show their department (e.g. "Cardiology"), others their role */}
+            <span className="who" title={`${ROLE_LABEL[user.role]}${user.department_name ? ` · ${user.department_name}` : ""}`}>
+              {user.full_name}<small>{user.department_name ?? ROLE_LABEL[user.role]}</small>
+            </span>
+            <button className="btn small" data-tour="guide" onClick={() => setTourOpen(true)} aria-label="Open the guided tour">? Guide</button>
             <button className="btn small" onClick={logout}>Sign out</button>
           </>
         )}
@@ -134,7 +177,7 @@ function Shell({ health }: { health: Health }) {
               <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
               <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator"]}><PatientsPage /></Guard>} />
               <Route path="/patients/:id" element={<Guard roles={all}><PatientRecord /></Guard>} />
-              <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator"]}><EscalationsPage /></Guard>} />
+              <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator", "leader"]}><EscalationsPage /></Guard>} />
               <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
               <Route path="/worklist" element={<Guard roles={["coordinator", "admin", "clinician"]}><WorklistPage /></Guard>} />
               <Route path="/care/:id" element={<Guard roles={["coordinator", "admin", "clinician"]}><CarePlanPage /></Guard>} />
@@ -145,6 +188,8 @@ function Shell({ health }: { health: Health }) {
               <Route path="*" element={<div className="empty"><strong>Page not found.</strong></div>} />
             </Routes>
           </main>
+          <ScrollManager />
+          {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
         </div>
       )}
     </>

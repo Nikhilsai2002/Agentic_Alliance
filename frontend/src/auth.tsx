@@ -8,7 +8,9 @@ export interface User {
   full_name: string;
   role: Role;
   department_id: number | null;
+  department_name: string | null;
   is_senior: boolean;
+  tour_completed: boolean;
 }
 
 interface AuthState {
@@ -16,6 +18,8 @@ interface AuthState {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Record that the first-login guide was finished or skipped (server-side, per user). */
+  setTourCompleted: (completed: boolean) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -46,7 +50,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  const setTourCompleted = useCallback(async (completed: boolean) => {
+    const r = await api<{ user: User }>("/api/auth/tour", {
+      method: "POST",
+      body: JSON.stringify({ completed }),
+    });
+    setUser(r.user);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, logout, setTourCompleted }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthState {

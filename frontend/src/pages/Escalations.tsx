@@ -15,7 +15,7 @@ export function EscalationsPage() {
     <>
       <PageHeader title="Clinical escalations"
                   subtitle="Concerns reported after discharge. Urgent symptoms follow hospital-approved emergency instructions; this screen records the clinical team's response and never decides whether readmission is needed." />
-      <div className="chip-row" style={{ marginBottom: 12 }} role="group" aria-label="Filter escalations">
+      <div className="chip-row" style={{ marginBottom: 12 }} role="group" aria-label="Filter escalations" data-tour="escalation-filters">
         {[["active", "Open and under review"], ["open", "Open"], ["under_review", "Under review"], ["resolved", "Resolved"], ["", "All"]].map(([k, l]) => (
           <button key={k} className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}</button>
         ))}

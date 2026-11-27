@@ -45,6 +45,7 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
             continue
         active = [iv for iv in ivs if iv.status in workflow.ACTIVE_STATUSES | {IS.ESCALATED}]
         overdue = [iv for iv in ivs if workflow.is_overdue(iv, now)]
+        due = [iv for iv in ivs if iv.status in workflow.ACTIVE_STATUSES and iv not in overdue]
         dues = sorted(iv.due_at for iv in active if iv.due_at)
         open_esc = db.scalar(select(Escalation).where(
             Escalation.encounter_id == enc.id, Escalation.status != EscalationStatus.RESOLVED))
@@ -54,10 +55,12 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
             **present.encounter_summary(db, enc),
             "next_due": present.iso(dues[0]) if dues else None,
             "pending_tasks": len(active), "overdue_tasks": len(overdue),
+            "due_tasks": len(due),  # pending and not yet overdue
             "completed_tasks": sum(iv.status == IS.COMPLETED for iv in ivs),
             "escalated": open_esc is not None,
             "assigned_coordinators": coords,
-            "assigned_coordinator_ids": sorted({iv.assigned_coordinator_id for iv in active
+            # every activity counts for "assigned to me", including completed ones
+            "assigned_coordinator_ids": sorted({iv.assigned_coordinator_id for iv in ivs
                                                 if iv.assigned_coordinator_id}),
             "task_status": ("ESCALATED" if open_esc else "OVERDUE" if overdue
                             else "PENDING" if active else "COMPLETED"),
@@ -68,10 +71,21 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
 @router.get("/api/worklist")
 def worklist(band: str | None = None, department_id: int | None = None,
              task_status: str | None = None, overdue_only: bool = False,
+             activity: str | None = None,
              coordinator_id: int | None = None, mine: bool = False,
              db: Session = Depends(get_db),
              user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN, Role.CLINICIAN))):
+    """`activity` keeps patients with at least one activity in that state
+    (pending | overdue | completed | escalated) — matches the dashboard KPI cards."""
     rows = worklist_rows(db, user)
+    if activity:
+        key = {"pending": "due_tasks", "overdue": "overdue_tasks",
+               "completed": "completed_tasks", "escalated": "escalated"}.get(activity.lower())
+        if not key:
+            raise HTTPException(422, {"code": "bad_activity",
+                                      "message": "activity must be pending, overdue, completed "
+                                                 "or escalated"})
+        rows = [r for r in rows if r[key]]
     if band:
         rows = [r for r in rows if r["risk"] and r["risk"]["band"] == band.upper()]
     if department_id:

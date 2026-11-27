@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, errorText, useApi } from "../api";
 import { useAuth } from "../auth";
 import { EncounterTable } from "../components/tables";
@@ -7,40 +8,79 @@ import type { Department, EncounterSummary, Paged } from "../types";
 
 interface ImportResult { accepted: number; rejected_count: number; rejected: { row: number; mrn: string; reasons: string[] }[]; scored: boolean }
 
+const READINESS_OPTIONS: [string, string][] = [
+  ["", "All"],
+  ["NOT_ASSESSED", "Pending assessment"],
+  ["FIT_FOR_DISCHARGE", "Fit for discharge"],
+  ["DISCHARGE_POSTPONED,NOT_FIT_FOR_DISCHARGE", "Needs reassessment (postponed or not fit)"],
+  ["DISCHARGE_POSTPONED", "Discharge postponed"],
+  ["NOT_FIT_FOR_DISCHARGE", "Not fit for discharge"],
+];
+const PLAN_OPTIONS: [string, string][] = [
+  ["", "All"], ["PENDING", "Awaiting review"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["NONE", "No plan yet"],
+];
+const FILTER_KEYS = ["search", "status", "band", "department_id", "readiness", "plan_status"] as const;
+
+/** Filters live in the URL, so dashboard KPI cards can link straight to a filtered list. */
 export function PatientsPage() {
   const { user } = useAuth();
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const [band, setBand] = useState("");
-  const [dept, setDept] = useState("");
-  const [page, setPage] = useState(1);
-  const params = new URLSearchParams({ page: String(page), page_size: "25", ...(q && { search: q }), ...(status && { status }), ...(band && { band }), ...(dept && { department_id: dept }) });
-  const { data, error, loading, reload } = useApi<Paged<EncounterSummary>>(`/api/encounters?${params}`);
+  const [params, setParams] = useSearchParams();
+  const get = (k: string) => params.get(k) ?? "";
+  const page = Number(params.get("page") ?? "1") || 1;
+  const [search, setSearch] = useState(get("search"));
+
+  function setFilter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    next.delete("page");
+    setParams(next, { replace: true });
+  }
+  function setPage(n: number) {
+    const next = new URLSearchParams(params);
+    next.set("page", String(n));
+    setParams(next, { replace: true });
+  }
+
+  const apiParams = new URLSearchParams({ page: String(page), page_size: "25" });
+  FILTER_KEYS.forEach((k) => get(k) && apiParams.set(k, get(k)));
+  const { data, error, loading, reload } = useApi<Paged<EncounterSummary>>(`/api/encounters?${apiParams}`);
   const depts = useApi<Department[]>("/api/departments");
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const active = FILTER_KEYS.filter((k) => get(k));
 
   return (
     <>
       <PageHeader title="Patients" subtitle="Every encounter you can access, highest predicted risk first. Select a row to open the full patient record." />
       {user?.role === "admin" && <ImportCard onDone={reload} />}
-      <Section title={data ? `${data.total} encounters` : "Encounters"}>
-        <form className="filters" onSubmit={(e) => { e.preventDefault(); setQ(search); setPage(1); }}>
+      <Section title={data ? `${data.total} encounters` : "Encounters"}
+               actions={active.length > 0 && <button className="btn small" onClick={() => { setSearch(""); setParams({}, { replace: true }); }}>Clear all filters</button>}>
+        <form className="filters" data-tour="patient-filters" onSubmit={(e) => { e.preventDefault(); setFilter("search", search.trim()); }}>
           <label className="field"><span>Search</span>
             <input type="search" placeholder="Name, MRN or encounter" value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
           <label className="field"><span>Status</span>
-            <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <select value={get("status")} onChange={(e) => setFilter("status", e.target.value)}>
               <option value="">All</option><option value="ADMITTED">Admitted</option><option value="DISCHARGED">Discharged</option>
             </select>
           </label>
           <label className="field"><span>Risk</span>
-            <select value={band} onChange={(e) => { setBand(e.target.value); setPage(1); }}>
+            <select value={get("band")} onChange={(e) => setFilter("band", e.target.value)}>
               <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
             </select>
           </label>
+          <label className="field"><span>Discharge readiness</span>
+            <select value={get("readiness")} onChange={(e) => setFilter("readiness", e.target.value)}>
+              {READINESS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>Plan</span>
+            <select value={get("plan_status")} onChange={(e) => setFilter("plan_status", e.target.value)}>
+              {PLAN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
           <label className="field"><span>Department</span>
-            <select value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }}>
+            <select value={get("department_id")} onChange={(e) => setFilter("department_id", e.target.value)}>
               <option value="">All</option>
               {depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
@@ -89,7 +129,7 @@ function ImportCard({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <Section title="Import patients from CSV" actions={<a className="btn small" href="/api/patients/import/template" download>Download template</a>}>
+    <Section title="Import patients from CSV" tour="import" actions={<a className="btn small" href="/api/patients/import/template" download>Download template</a>}>
       <p className="muted">Each row creates a patient and an admitted encounter, scored by the model. Rows with problems are rejected with their row number; good rows are still imported. Mark real data <code>is_synthetic=false</code> only if you are authorised to use it.</p>
       <div className="row" style={{ marginTop: 8 }}>
         <input ref={fileRef} type="file" accept=".csv,text/csv" aria-label="CSV file" />

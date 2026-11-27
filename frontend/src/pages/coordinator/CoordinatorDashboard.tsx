@@ -9,6 +9,7 @@ type Due = Intervention & { patient: { mrn: string; full_name: string } };
 interface Dash {
   scope: string;
   kpis: { assigned_patients: number; pending_activities: number; overdue_activities: number; completed_activities: number; escalated_cases: number };
+  patients: { pending: number; overdue: number; completed: number };
   priority: WorklistRow[];
   upcoming: Due[];
   overdue: Due[];
@@ -41,14 +42,14 @@ export function CoordinatorDashboard() {
       <PageHeader title="Coordinator dashboard" subtitle={`Discharged patients with approved care plans (${data.scope}). You carry out approved plans; you do not change predictions or make clinical decisions.`}
                   actions={<Link className="btn primary" to="/worklist">Open worklist</Link>} />
       <KpiRow>
-        <Kpi label="Assigned patients" value={k.assigned_patients} />
-        <Kpi label="Pending activities" value={k.pending_activities} tone="warn" />
-        <Kpi label="Overdue activities" value={k.overdue_activities} tone={k.overdue_activities ? "alert" : undefined} />
-        <Kpi label="Completed activities" value={k.completed_activities} tone="ok" />
-        <Kpi label="Escalated cases" value={k.escalated_cases} tone={k.escalated_cases ? "alert" : undefined} />
+        <Kpi label="Assigned patients" value={k.assigned_patients} to="/worklist" />
+        <Kpi label="Pending activities" value={k.pending_activities} tone="warn" hint={`across ${data.patients.pending} patients`} to="/worklist?activity=pending" />
+        <Kpi label="Overdue activities" value={k.overdue_activities} tone={k.overdue_activities ? "alert" : undefined} hint={`across ${data.patients.overdue} patients`} to="/worklist?activity=overdue" />
+        <Kpi label="Completed activities" value={k.completed_activities} tone="ok" hint={`across ${data.patients.completed} patients`} to="/worklist?activity=completed" />
+        <Kpi label="Escalated cases" value={k.escalated_cases} tone={k.escalated_cases ? "alert" : undefined} to="/escalations" />
       </KpiRow>
       <div className="grid-2">
-        <Section title="Overdue"><DueList items={data.overdue} empty="Nothing overdue." /></Section>
+        <Section title="Overdue" tour="overdue"><DueList items={data.overdue} empty="Nothing overdue." /></Section>
         <Section title="Due next"><DueList items={data.upcoming} empty="Nothing scheduled." /></Section>
       </div>
       <Section title="Top of the worklist" actions={<Link className="btn small" to="/worklist">Full worklist</Link>}>

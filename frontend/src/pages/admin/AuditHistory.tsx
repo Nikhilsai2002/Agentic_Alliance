@@ -42,7 +42,7 @@ export function AuditHistoryPage() {
   return (
     <>
       <PageHeader title="Audit history" subtitle="Who did what, and when. Every entry is hash-chained to the one before it, so later edits or deletions are detectable."
-                  actions={<button className="btn" onClick={runVerify}>Verify chain</button>} />
+                  actions={<button className="btn" data-tour="verify-chain" onClick={runVerify}>Verify chain</button>} />
       {verify && <p className={`notice ${verify.startsWith("Chain broken") ? "alert" : ""}`} role="status">{verify}</p>}
       <Section title={data ? `${data.total.toLocaleString()} entries` : "Entries"}>
         <div className="filters">

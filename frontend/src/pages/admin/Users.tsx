@@ -65,9 +65,9 @@ export function UsersPage() {
   return (
     <>
       <PageHeader title="Users and roles" subtitle="There are four roles: Admin, Clinician, Care coordinator and Leadership. As Admin you create every account, assign its role and department, and activate or deactivate it. Staff with a department see only that department's patients."
-                  actions={<button className="btn primary" onClick={openNew}>+ Add user</button>} />
+                  actions={<button className="btn primary" data-tour="add-user" onClick={openNew}>+ Add user</button>} />
       {users.loading && !users.data ? <Loading /> : users.error ? <ErrorBox message={users.error} onRetry={users.reload} /> : (
-        <Section title={`${rows.length} users`} actions={
+        <Section title={`${rows.length} users`} tour="users-table" actions={
           <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
             <option value="">All roles</option>
             {ROLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}

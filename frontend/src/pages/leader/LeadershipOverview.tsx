@@ -25,15 +25,15 @@ export function LeadershipOverview() {
       <PageHeader title="Readmission and programme performance" subtitle="Rates use recorded, verified 30-day outcomes only. Predictions are shown separately and are never counted as readmissions." />
       <p className="notice">{data.label}</p>
       <KpiRow>
-        <Kpi label="Verified 30-day readmission rate" value={pct(v.rate)} hint={`${v.readmitted} of ${v.total} verified outcomes`} tone="alert" />
-        <Kpi label="Outcomes awaiting verification" value={num(v.awaiting_verification)} hint="Not counted in any rate" />
-        <Kpi label="Intervention completion rate" value={pct(iv.completion_rate)} hint={`${iv.completed} of ${iv.total_approved} approved`} tone="ok" />
-        <Kpi label="Overdue interventions" value={num(iv.overdue)} tone={iv.overdue ? "alert" : undefined} />
-        <Kpi label="Escalations acknowledged in SLA" value={`${data.escalations.acknowledged_within_sla}/${data.escalations.total}`} />
+        <Kpi label="Verified 30-day readmission rate" value={pct(v.rate)} hint={`${v.readmitted} of ${v.total} verified outcomes`} tone="alert" to="#dept-rates" />
+        <Kpi label="Outcomes awaiting verification" value={num(v.awaiting_verification)} hint="Not counted in any rate" to="#pred-vs-actual" />
+        <Kpi label="Intervention completion rate" value={pct(iv.completion_rate)} hint={`${iv.completed} of ${iv.total_approved} approved`} tone="ok" to="#interventions" />
+        <Kpi label="Overdue interventions" value={num(iv.overdue)} tone={iv.overdue ? "alert" : undefined} to="#interventions" />
+        <Kpi label="Escalations acknowledged in SLA" value={`${data.escalations.acknowledged_within_sla}/${data.escalations.total}`} to="/escalations" />
       </KpiRow>
 
       <div className="grid-2">
-        <Section title="Verified readmission rate by department">
+        <Section title="Verified readmission rate by department" id="dept-rates" tour="dept-rates">
           <BarChart ariaLabel="Verified 30-day readmission rate by department" format={(x) => pct(x)}
                     data={data.departments.map((d) => ({ label: d.department, value: d.verified_total ? d.rate : null, note: `${d.verified_readmissions} of ${d.verified_total} verified` }))} />
           <div className="table-wrap" style={{ marginTop: 12 }}>
@@ -53,7 +53,7 @@ export function LeadershipOverview() {
           <p className="muted" style={{ marginTop: 8 }}>Departments with fewer than 30 verified outcomes are marked "small sample": treat their rates as unstable.</p>
         </Section>
 
-        <Section title="Predicted versus actual (verified outcomes)">
+        <Section title="Predicted versus actual (verified outcomes)" id="pred-vs-actual" tour="pred-vs-actual">
           <PairedBarChart ariaLabel="Mean predicted probability versus observed readmission rate by risk band"
                           seriesNames={["Mean predicted probability", "Observed readmission rate"]} format={(x) => pct(x)}
                           data={data.predicted_vs_actual.map((r) => ({ label: `${r.band.charAt(0)}${r.band.slice(1).toLowerCase()} band`, a: r.mean_predicted, b: r.observed_rate, note: `n = ${r.n}` }))} />
@@ -73,7 +73,7 @@ export function LeadershipOverview() {
           <p className="muted" style={{ marginTop: 8 }}>Each row compares what the model predicted with what was verified for the same patients. Small counts make the observed rates noisy.</p>
         </Section>
 
-        <Section title="Intervention completion">
+        <Section title="Intervention completion" id="interventions" tour="interventions">
           <dl className="kv">
             <dt>Total approved interventions</dt><dd>{iv.total_approved}</dd>
             <dt>Completed</dt><dd>{iv.completed}</dd>

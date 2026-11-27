@@ -84,7 +84,7 @@ export function ThresholdTunerPage() {
       <h1>Capacity-based threshold tuner</h1>
       <p className="label-offline">{table.label}</p>
 
-      <div className="card tuner">
+      <div className="card tuner" data-tour="tuner">
         <label className="field">
           <span>Flag the top <strong>{top}%</strong> of discharges as High risk</span>
           <input type="range" min={1} max={50} step={1} value={top}

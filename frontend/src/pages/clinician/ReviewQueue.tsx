@@ -17,7 +17,7 @@ export function ReviewQueue() {
       {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data!.items.length ? (
         <Empty title="No plans awaiting review">New plans appear here when generated from a patient's record.</Empty>
       ) : (
-        <Section title={`${data!.total} plans awaiting review`}>
+        <Section title={`${data!.total} plans awaiting review`} tour="review-queue">
           <div className="table-wrap">
             <table className="data">
               <thead><tr><th>Patient</th><th>Department</th><th>Risk</th><th>Discharge readiness</th><th className="num">Proposed actions</th><th>Proposed</th><th></th></tr></thead>

@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.config import get_settings
 from app.db import get_db
 from app.models import User
@@ -21,7 +22,10 @@ class LoginIn(BaseModel):
 def user_out(u: User) -> dict:
     return {
         "id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role.value,
-        "department_id": u.department_id, "is_senior": u.is_senior,
+        "department_id": u.department_id,
+        "department_name": u.department.name if u.department else None,
+        "is_senior": u.is_senior,
+        "tour_completed": u.tour_completed_at is not None,
     }
 
 
@@ -44,6 +48,19 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
 @router.get("/me")
 def me(user: User = Depends(current_user)):
     return {"user": user_out(user)}
+
+
+class TourIn(BaseModel):
+    completed: bool = True
+
+
+@router.post("/tour")
+def tour(body: TourIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Mark the first-login guide finished/skipped (or reset it so it shows again)."""
+    u = db.get(User, user.id)
+    u.tour_completed_at = clock.real_now() if body.completed else None
+    db.commit()
+    return {"user": user_out(u)}
 
 
 @router.post("/logout")

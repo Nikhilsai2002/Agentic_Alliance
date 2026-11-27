@@ -23,13 +23,13 @@ export function ClinicianDashboard() {
       <PageHeader title="Clinician dashboard" subtitle={data.label}
                   actions={<Link className="btn primary" to="/reviews">Open review queue ({k.pending_reviews})</Link>} />
       <KpiRow>
-        <Kpi label="Assigned inpatients" value={k.assigned_patients} />
-        <Kpi label="High-risk patients" value={k.high_risk_patients} tone="alert" hint="Prototype band" />
-        <Kpi label="Pending reviews" value={k.pending_reviews} tone="warn" />
-        <Kpi label="Approved plans" value={k.approved_plans} tone="ok" />
-        <Kpi label="Awaiting discharge assessment" value={k.awaiting_discharge_assessment} tone="warn" />
-        <Kpi label="Need reassessment" value={k.needs_reassessment} hint="Postponed or not fit" />
-        <Kpi label="Open escalations" value={k.open_escalations} tone={k.open_escalations ? "alert" : undefined} />
+        <Kpi label="Assigned inpatients" value={k.assigned_patients} to="/patients?status=ADMITTED" />
+        <Kpi label="High-risk patients" value={k.high_risk_patients} tone="alert" hint="Prototype band" to="/patients?status=ADMITTED&band=HIGH" />
+        <Kpi label="Pending reviews" value={k.pending_reviews} tone="warn" to="/reviews" />
+        <Kpi label="Approved plans" value={k.approved_plans} tone="ok" to="/patients?plan_status=APPROVED" />
+        <Kpi label="Awaiting discharge assessment" value={k.awaiting_discharge_assessment} tone="warn" to="/patients?status=ADMITTED&readiness=NOT_ASSESSED" />
+        <Kpi label="Need reassessment" value={k.needs_reassessment} hint="Postponed or not fit" to="/patients?status=ADMITTED&readiness=DISCHARGE_POSTPONED,NOT_FIT_FOR_DISCHARGE" />
+        <Kpi label="Open escalations" value={k.open_escalations} tone={k.open_escalations ? "alert" : undefined} to="/escalations" />
       </KpiRow>
 
       {data.escalations.length > 0 && (
@@ -48,7 +48,7 @@ export function ClinicianDashboard() {
         </Section>
       )}
 
-      <Section title="Pending clinical reviews">
+      <Section title="Pending clinical reviews" tour="pending-reviews">
         <EncounterTable rows={data.pending_reviews} empty="No plans awaiting your review." />
       </Section>
       <div className="grid-2">

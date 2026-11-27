@@ -35,7 +35,7 @@ export function DepartmentsPage() {
   return (
     <>
       <PageHeader title="Departments" subtitle="Add, edit and deactivate departments. Inactive departments cannot receive imported patients."
-                  actions={<button className="btn primary" onClick={() => { setErr(null); setForm(EMPTY); }}>+ Add department</button>} />
+                  actions={<button className="btn primary" data-tour="add-department" onClick={() => { setErr(null); setForm(EMPTY); }}>+ Add department</button>} />
       {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data?.length ? <Empty title="No departments yet" /> : (
         <Section title={`${data.length} departments`}>
           <div className="table-wrap">

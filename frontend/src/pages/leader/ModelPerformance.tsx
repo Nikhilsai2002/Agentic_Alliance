@@ -34,7 +34,7 @@ export function ModelPerformance() {
         <Kpi label="Accuracy (top 10%)" value={pct(t.accuracy)} hint="Misleading alone: see note" />
       </KpiRow>
       <div className="grid-2">
-        <Section title="Confusion matrix (top 10% flagged as High)">
+        <Section title="Confusion matrix (top 10% flagged as High)" tour="confusion">
           <table className="data matrix">
             <thead><tr><th></th><th>Predicted: not flagged</th><th>Predicted: flagged</th></tr></thead>
             <tbody>

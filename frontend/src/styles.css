@@ -239,6 +239,49 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .tooltip { display: none; position: absolute; left: 30%; top: -34px; background: var(--ink); color: #fff; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; white-space: nowrap; z-index: 3; pointer-events: none; }
 .hbar-row:hover .tooltip, .hbar-row:focus .tooltip, .hbar-group:hover .tooltip, .hbar-group:focus .tooltip { display: block; }
 
+/* ---------------- clickable KPI cards */
+.kpi-link { display: block; color: inherit; text-decoration: none; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; }
+.kpi-link:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(51, 65, 85, 0.12); border-color: var(--primary); }
+.kpi-link:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.kpi-go { margin-top: var(--s2); font-size: 0.8rem; font-weight: 600; color: var(--primary-strong); }
+section[id], [data-tour] { scroll-margin-top: 84px; }
+
+/* ---------------- guided tour */
+.tour-root { position: fixed; inset: 0; z-index: 100; }
+.tour-backdrop { position: fixed; inset: 0; background: transparent; }
+.tour-backdrop.dim { background: rgba(15, 23, 42, 0.55); }
+.tour-spotlight {
+  position: fixed; border-radius: 10px; pointer-events: none;
+  box-shadow: 0 0 0 4px var(--primary), 0 0 0 9999px rgba(15, 23, 42, 0.55);
+  transition: top 0.3s ease, left 0.3s ease, width 0.3s ease, height 0.3s ease;
+}
+.tour-pop {
+  position: fixed; background: var(--surface); color: var(--ink); border-radius: 10px;
+  border-top: 4px solid var(--primary); padding: var(--s4) var(--s4) var(--s3);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.35); max-width: calc(100vw - 24px);
+  transition: top 0.3s ease, left 0.3s ease, bottom 0.3s ease;
+}
+.tour-pop:focus { outline: none; }
+.tour-pop h2 { font-size: 1.15rem; margin-bottom: var(--s2); }
+.tour-pop p { margin: 0 0 var(--s3); font-size: 0.95rem; line-height: 1.5; }
+.tour-pop.arrow-up::before, .tour-pop.arrow-down::before {
+  content: ""; position: absolute; left: 28px; width: 14px; height: 14px; background: var(--surface); transform: rotate(45deg);
+}
+.tour-pop.arrow-up::before { top: -9px; background: var(--primary); }
+.tour-pop.arrow-down::before { bottom: -7px; }
+.tour-pop.mobile { width: auto; }
+.tour-progress { display: flex; gap: 4px; margin-bottom: var(--s3); }
+.tour-progress span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-progress span.done { background: var(--primary-tint); }
+.tour-progress span.on { background: var(--primary); }
+.tour-actions { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .tour-spotlight, .tour-pop, .kpi-link { transition: none; } }
+/* Must come after the base .kpi-row rule so it wins on phones */
+@media (max-width: 860px) {
+  .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
+  .kpi { padding: var(--s2) var(--s3); }
+}
+
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------------- login & misc */

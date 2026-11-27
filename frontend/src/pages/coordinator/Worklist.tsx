@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useApi } from "../../api";
 import { useAuth } from "../../auth";
 import { PatientCell } from "../../components/tables";
@@ -37,14 +36,33 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
   );
 }
 
+const ACTIVITY_LABEL: Record<string, string> = {
+  overdue: "overdue activities", pending: "pending activities",
+  completed: "completed activities", escalated: "an open escalation",
+};
+
+/** Filters live in the URL so dashboard KPI cards can deep-link (e.g. ?activity=overdue). */
 export function WorklistPage() {
   const { user } = useAuth();
-  const [band, setBand] = useState("");
-  const [dept, setDept] = useState("");
-  const [taskStatus, setTaskStatus] = useState("");
-  const [coord, setCoord] = useState(user?.role === "coordinator" ? "mine" : "");
+  const [params, setParams] = useSearchParams();
+  const band = params.get("band") ?? "";
+  const dept = params.get("department_id") ?? "";
+  const activity = params.get("activity") ?? "";
+  // Coordinators see their own patients by default; "any" shows everyone in scope.
+  const coordParam = params.get("coordinator") ?? (user?.role === "coordinator" ? "mine" : "any");
+  const coord = coordParam === "any" ? "" : coordParam;
+  const set = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
+  const setBand = (v: string) => set("band", v);
+  const setDept = (v: string) => set("department_id", v);
+  const setActivity = (v: string) => set("activity", v);
+  const setCoord = (v: string) => set("coordinator", v || "any");
   const qs = new URLSearchParams({
-    ...(band && { band }), ...(dept && { department_id: dept }), ...(taskStatus && { task_status: taskStatus }),
+    ...(band && { band }), ...(dept && { department_id: dept }), ...(activity && { activity }),
     ...(coord === "mine" ? { mine: "true" } : coord ? { coordinator_id: coord } : {}),
   });
   const { data, error, loading, reload } = useApi<{ items: WorklistRow[]; total: number }>(`/api/worklist?${qs}`);
@@ -55,8 +73,9 @@ export function WorklistPage() {
     <>
       <PageHeader title="Care coordination worklist"
                   subtitle="Discharged patients with approved activities. Ordered by open escalation, then overdue work, then predicted risk, then next due date." />
-      <Section title={data ? `${data.total} patients` : "Patients"}>
-        <div className="filters">
+      <Section title={data ? `${data.total} patients${activity ? ` with ${ACTIVITY_LABEL[activity] ?? activity}` : ""}` : "Patients"}
+               actions={(band || dept || activity) && <button className="btn small" onClick={() => setParams(coordParam === "mine" ? {} : { coordinator: coordParam }, { replace: true })}>Clear filters</button>}>
+        <div className="filters" data-tour="worklist">
           <label className="field"><span>Risk</span>
             <select value={band} onChange={(e) => setBand(e.target.value)}>
               <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
@@ -65,10 +84,10 @@ export function WorklistPage() {
             <select value={dept} onChange={(e) => setDept(e.target.value)}>
               <option value="">All</option>{depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select></label>
-          <label className="field"><span>Task status</span>
-            <select value={taskStatus} onChange={(e) => setTaskStatus(e.target.value)}>
-              <option value="">All</option><option value="OVERDUE">Overdue</option><option value="PENDING">Pending</option>
-              <option value="ESCALATED">Escalated</option><option value="COMPLETED">Completed</option>
+          <label className="field"><span>Activities</span>
+            <select value={activity} onChange={(e) => setActivity(e.target.value)}>
+              <option value="">All patients</option>
+              {Object.entries(ACTIVITY_LABEL).map(([k, v]) => <option key={k} value={k}>Has {v}</option>)}
             </select></label>
           <label className="field"><span>Assigned coordinator</span>
             <select value={coord} onChange={(e) => setCoord(e.target.value)}>

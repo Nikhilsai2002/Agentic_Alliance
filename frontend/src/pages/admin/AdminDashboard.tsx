@@ -26,16 +26,16 @@ export function AdminDashboard() {
     <>
       <PageHeader title="Hospital overview" subtitle="Hospital-wide counts, live from the database. All patients are synthetic demo records." />
       <KpiRow>
-        <Kpi label="Total patients" value={num(data.total_patients)} />
-        <Kpi label="Current admissions" value={num(data.current_admissions)} />
-        <Kpi label="Discharges" value={num(data.discharges)} />
-        <Kpi label="Verified readmissions" value={num(r.verified_readmitted)} hint={`of ${verified} verified outcomes`} tone="alert" />
-        <Kpi label="Care activities" value={num(data.interventions.total)} hint={`${data.interventions.by_status.OVERDUE ?? 0} overdue`} tone="warn" />
-        <Kpi label="Active users" value={`${data.users.active}/${data.users.total}`} />
+        <Kpi label="Total patients" value={num(data.total_patients)} to="/patients" />
+        <Kpi label="Current admissions" value={num(data.current_admissions)} to="/patients?status=ADMITTED" />
+        <Kpi label="Discharges" value={num(data.discharges)} to="/patients?status=DISCHARGED" />
+        <Kpi label="Verified readmissions" value={num(r.verified_readmitted)} hint={`of ${verified} verified outcomes`} tone="alert" to="/leadership#dept-rates" />
+        <Kpi label="Care activities" value={num(data.interventions.total)} hint={`${data.interventions.by_status.OVERDUE ?? 0} overdue`} tone="warn" to="/worklist" />
+        <Kpi label="Active users" value={`${data.users.active}/${data.users.total}`} to="/admin/users" />
       </KpiRow>
 
       <div className="grid-2">
-        <Section title="Patients by department" actions={<Link className="btn small" to="/admin/departments">Manage departments</Link>}>
+        <Section title="Patients by department" tour="departments-chart" actions={<Link className="btn small" to="/admin/departments">Manage departments</Link>}>
           <BarChart ariaLabel="Patients by department" format={(v) => num(v)}
                     data={data.departments.map((d) => ({ label: d.name, value: d.patients, note: `${d.admitted} admitted, ${d.discharged} discharged` }))} />
           <div className="table-wrap" style={{ marginTop: 12 }}>

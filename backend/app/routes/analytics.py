@@ -98,6 +98,12 @@ def coordinator_dashboard(db: Session = Depends(get_db),
             "completed_activities": sum(iv.status == IS.COMPLETED for iv in ivs),
             "escalated_cases": sum(1 for r in base if r["escalated"]),
         },
+        # patients behind each activity count (what the linked worklist will show)
+        "patients": {
+            "pending": sum(1 for r in base if r["due_tasks"]),
+            "overdue": sum(1 for r in base if r["overdue_tasks"]),
+            "completed": sum(1 for r in base if r["completed_tasks"]),
+        },
         "priority": base[:8],
         "upcoming": [{**present.intervention_out(db, iv, now),
                       "patient": present.encounter_summary(db, db.get(Encounter, iv.encounter_id))

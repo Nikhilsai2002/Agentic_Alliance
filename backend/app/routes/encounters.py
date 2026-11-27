@@ -1,5 +1,5 @@
 """Encounters, discharge readiness, checklist, discharge, outcomes, summary, brief."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -26,7 +26,8 @@ CLIN = (Role.CLINICIAN, Role.ADMIN)
 
 @router.get("/api/encounters")
 def list_encounters(
-    status: EncounterStatus | None = None, readiness: Readiness | None = None,
+    status: EncounterStatus | None = None,
+    readiness: str | None = Query(None, description="Readiness states, comma-separated"),
     band: str | None = None, department_id: int | None = None, search: str | None = None,
     plan_status: str | None = None,
     page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
@@ -36,7 +37,12 @@ def list_encounters(
     if status:
         q = q.where(Encounter.status == status)
     if readiness:
-        q = q.where(Encounter.readiness == readiness)
+        try:
+            states = [Readiness(s.strip()) for s in readiness.split(",") if s.strip()]
+        except ValueError:
+            raise HTTPException(422, {"code": "bad_readiness",
+                                      "message": "Unknown readiness state"}) from None
+        q = q.where(Encounter.readiness.in_(states))
     if department_id:
         q = q.where(Encounter.department_id == department_id)
     if search:
@@ -48,7 +54,9 @@ def list_encounters(
                    & RiskPrediction.is_latest.is_(True)).where(RiskPrediction.band == band.upper())
     rows = [present.encounter_summary(db, e) for e in db.scalars(q.order_by(Encounter.id))]
     if plan_status:
-        rows = [r for r in rows if (r["plan_status"] or "NONE") == plan_status]
+        # "APPROVED" includes plans the clinician modified and approved in one step
+        wanted = {"APPROVED", "MODIFIED"} if plan_status == "APPROVED" else {plan_status}
+        rows = [r for r in rows if (r["plan_status"] or "NONE") in wanted]
     # Highest risk first within the page set
     rows.sort(key=lambda r: -(r["risk"]["probability"] if r["risk"] else -1))
     start = (page - 1) * page_size

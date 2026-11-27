@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { Band } from "../types";
 
 /* ---------------------------------------------------------------- page scaffolding */
@@ -36,9 +37,9 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   );
 }
 
-export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Section({ title, actions, children, tour, id }: { title: string; actions?: ReactNode; children: ReactNode; tour?: string; id?: string }) {
   return (
-    <section className="card section">
+    <section className="card section" data-tour={tour} id={id}>
       <div className="section-head">
         <h2>{title}</h2>
         {actions}
@@ -49,18 +50,26 @@ export function Section({ title, actions, children }: { title: string; actions?:
 }
 
 /* ---------------------------------------------------------------- KPIs */
-export function Kpi({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: string; tone?: "alert" | "warn" | "ok" }) {
-  return (
-    <div className={`kpi ${tone ?? ""}`}>
+/** KPI card. With `to`, the whole card is a link to the page (and filters) behind the number. */
+export function Kpi({ label, value, hint, tone, to }: { label: string; value: ReactNode; hint?: string; tone?: "alert" | "warn" | "ok"; to?: string }) {
+  const body = (
+    <>
       <div className="kpi-value">{value}</div>
       <div className="kpi-label">{label}</div>
       {hint && <div className="kpi-hint">{hint}</div>}
-    </div>
+      {to && <div className="kpi-go" aria-hidden="true">View →</div>}
+    </>
+  );
+  if (!to) return <div className={`kpi ${tone ?? ""}`}>{body}</div>;
+  return (
+    <Link to={to} className={`kpi kpi-link ${tone ?? ""}`} aria-label={`${label}: ${typeof value === "string" || typeof value === "number" ? value : ""}. View details`}>
+      {body}
+    </Link>
   );
 }
 
 export function KpiRow({ children }: { children: ReactNode }) {
-  return <div className="kpi-row">{children}</div>;
+  return <div className="kpi-row" data-tour="kpis">{children}</div>;
 }
 
 /* ---------------------------------------------------------------- badges (never colour alone) */
