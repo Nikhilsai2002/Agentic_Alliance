@@ -63,7 +63,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       title={dark ? "Switch to light mode" : "Switch to dark mode"}
       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink text-xs font-semibold hover:bg-surface-2 hover:border-role transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-role"
     >
-      {dark ? <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" /> : <Moon className="w-4 h-4 text-indigo-500" aria-hidden="true" />}
+      {dark ? <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" /> : <Moon className="w-4 h-4 text-emerald-600" aria-hidden="true" />}
       {!compact && <span>{dark ? "Light" : "Dark"}</span>}
     </button>
   );

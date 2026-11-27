@@ -75,8 +75,8 @@ function Sparkline({ points, tone }: { points: number[]; tone?: "alert" | "warn"
   const min = Math.min(...points);
   const max = Math.max(...points);
   const span = max - min || 1;
-  const w = 72;
-  const h = 24;
+  const w = 52;
+  const h = 22;
   const coords = points
     .map((v, i) => {
       const x = (i / (points.length - 1)) * w;
@@ -85,9 +85,16 @@ function Sparkline({ points, tone }: { points: number[]; tone?: "alert" | "warn"
     })
     .join(" ");
   const stroke =
-    tone === "alert" ? "#D92D20" : tone === "warn" ? "#F79009" : tone === "ok" ? "#12B76A" : "var(--role-accent)";
+    tone === "alert" ? "#D92D20" : tone === "warn" ? "#F79009" : tone === "ok" ? "#12B76A" : "#0B9B6C";
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" className="shrink-0">
+      <defs>
+        <linearGradient id={`spark-${tone ?? "base"}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polygon points={`0,${h} ${coords} ${w},${h}`} fill={`url(#spark-${tone ?? "base"})`} />
       <polyline fill="none" stroke={stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={coords} />
     </svg>
   );
@@ -119,63 +126,73 @@ export function KpiCard({
   to,
 }: KpiCardProps) {
   const { reducedMotion } = useTheme();
-  const topBorder =
+  const iconToneCls =
     tone === "alert"
-      ? "border-t-[#D92D20]"
+      ? "bg-[#D92D20] text-white"
       : tone === "warn"
-      ? "border-t-[#F79009]"
+      ? "bg-[#F79009] text-slate-950"
       : tone === "ok"
-      ? "border-t-[#12B76A]"
-      : "border-t-[var(--role-accent)]";
+      ? "bg-[#0B9B6C] text-white"
+      : hero
+      ? "bg-[#0B9B6C] text-white"
+      : "bg-[#243442] text-white dark:bg-[#1E3340]";
 
   const content = (
-    <div className="flex flex-col justify-between h-full gap-2">
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-ink-2">{label}</span>
-        {icon && (
-          <span className="p-1.5 rounded-xl bg-role-soft text-role shrink-0" aria-hidden="true">
+    <div className="flex flex-col justify-between h-full gap-2.5">
+      <div className="flex items-center gap-3">
+        {icon ? (
+          <span className={`w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 shadow-sm ${iconToneCls}`} aria-hidden="true">
             {icon}
           </span>
+        ) : (
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${iconToneCls}`} aria-hidden="true" />
         )}
-      </div>
-      <div className="flex items-end justify-between gap-2">
-        <div>
-          <div className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight text-ink">
+        <div className="min-w-0 flex-1">
+          <div className="text-2xl font-extrabold tabular-nums tracking-tight text-ink leading-none">
             {numericValue != null ? <AnimatedNumber target={numericValue} /> : value}
           </div>
-          {delta && (
+          <div className="text-xs font-semibold text-ink-2 mt-1 leading-snug">{label}</div>
+        </div>
+      </div>
+
+      <div className="flex items-end justify-between gap-2 pt-1.5 border-t border-[color:var(--line)]/70">
+        <div className="min-w-0">
+          {delta ? (
             <div
-              className={`inline-flex items-center gap-1 text-xs font-semibold mt-1 ${
+              className={`inline-flex items-center gap-1 text-xs font-bold ${
                 delta.positive ? "text-[var(--green-text)]" : "text-[var(--red-text)]"
               }`}
             >
               {delta.positive ? <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" /> : <TrendingDown className="w-3.5 h-3.5" aria-hidden="true" />}
               <span>{delta.value}</span>
             </div>
+          ) : (
+            <span className="text-[11px] text-[var(--ink-muted)] leading-tight line-clamp-2">{hint ?? ""}</span>
           )}
         </div>
-        {sparkline && <Sparkline points={sparkline} tone={tone} />}
-      </div>
-      {(hint || to) && (
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[color:var(--line)]/60">
-          <span className="text-xs text-[var(--ink-muted)] truncate">{hint ?? ""}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          {sparkline ? (
+            <Sparkline points={sparkline} tone={tone} />
+          ) : (
+            <Sparkline points={[2, 4, 3, 6, 5, 8]} tone={tone} />
+          )}
           {to && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-role shrink-0">
-              View <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-role">
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 
   const wrapperCls = hero
-    ? "rounded-2xl p-[1.5px] bg-[image:var(--brand-gradient)] shadow-soft hover:shadow-lift transition-all duration-200 hover:-translate-y-0.5"
-    : `rounded-2xl bg-surface border border-[color:var(--line)] border-t-[3px] ${topBorder} p-4 shadow-soft ${
+    ? "rounded-2xl bg-surface border border-[#0B9B6C]/35 ring-1 ring-[#0B9B6C]/15 p-4 shadow-soft hover:shadow-lift transition-all duration-200 hover:-translate-y-0.5"
+    : `rounded-2xl bg-surface border border-[color:var(--line)] p-4 shadow-soft ${
         to ? "hover:shadow-lift hover:border-role transition-all duration-200 hover:-translate-y-0.5" : ""
       }`;
 
-  const inner = hero ? <div className="rounded-[calc(1rem-1.5px)] bg-surface p-4 h-full">{content}</div> : content;
+  const inner = content;
 
   if (to) {
     return (

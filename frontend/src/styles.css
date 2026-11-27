@@ -3,39 +3,41 @@
 @tailwind utilities;
 
 :root {
-  /* Calm clinical, vivid accents — Light surface */
-  --bg: #f7f8fc;
+  /* Clinical Emerald + Mint Off-White + Deep Slate Sidebar */
+  --bg: #f3faf7;
   --surface: #ffffff;
-  --surface-2: #eef2f8;
-  --surface-glass: rgba(255, 255, 255, 0.78);
-  --ink: #111827;
-  --ink-2: #4b5563;
-  --ink-muted: #6b7280;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
+  --surface-2: #eaf5f0;
+  --surface-glass: rgba(255, 255, 255, 0.92);
+  --sidebar-bg: #243442;
+  --sidebar-card: #1c2a36;
+  --ink: #162b36;
+  --ink-2: #4f6570;
+  --ink-muted: #6c818c;
+  --line: #dfece6;
+  --line-strong: #c6ded3;
 
-  /* Brand gradient */
-  --brand-teal: #0fb5ae;
-  --brand-indigo: #4f46e5;
-  --brand-violet: #8b5cf6;
-  --brand-gradient: linear-gradient(135deg, #0fb5ae 0%, #4f46e5 52%, #8b5cf6 100%);
+  /* Signature Clinical Emerald Brand */
+  --brand-emerald: #0b9b6c;
+  --brand-emerald-dark: #077d57;
+  --brand-mint: #d7f2e6;
+  --brand-gradient: linear-gradient(135deg, #0b9b6c 0%, #059669 55%, #0d9488 100%);
 
-  /* Default accent (Indigo) — overridden by [data-role] */
-  --role-accent: #4f46e5;
-  --role-accent-strong: #4338ca;
-  --role-accent-soft: #eef2ff;
-  --role-accent-tint: #c7d2fe;
-  --role-gradient: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  /* Unified clinical emerald accent across roles (with clean contrast) */
+  --role-accent: #0b9b6c;
+  --role-accent-strong: #077d57;
+  --role-accent-soft: #e6f7f0;
+  --role-accent-tint: #a7e3c9;
+  --role-gradient: linear-gradient(135deg, #0b9b6c 0%, #059669 100%);
 
-  /* Legacy compatibility vars mapped to tokens */
+  /* Legacy compatibility vars */
   --primary: var(--role-accent);
   --primary-strong: var(--role-accent-strong);
   --primary-hover: var(--role-accent-strong);
   --primary-soft: var(--role-accent-soft);
   --primary-tint: var(--role-accent-tint);
-  --slate: #1e293b;
-  --slate-2: #334155;
-  --synthetic-bg: #eef2f7;
+  --slate: #243442;
+  --slate-2: #334859;
+  --synthetic-bg: #eaf5f0;
 
   /* Reserved semantic colours (never decorative) */
   --red: #d92d20;
@@ -49,24 +51,24 @@
   --amber-border: #fedf89;
 
   --green: #12b76a;
-  --green-text: #027a48;
+  --green-text: #067647;
   --green-soft: #ecfdf3;
   --green-border: #abefc6;
 
-  --info: #2563eb;
-  --info-soft: #eff6ff;
-  --info-border: #bfdbfe;
+  --info: #0e7490;
+  --info-soft: #ecfeff;
+  --info-border: #a5f3fc;
 
-  /* Chart series (colour-blind-safe: teal, indigo, violet, amber) */
-  --series-1: #0fb5ae;
-  --series-2: #4f46e5;
-  --series-3: #8b5cf6;
+  /* Chart series (emerald, deep slate, teal, amber) */
+  --series-1: #0b9b6c;
+  --series-2: #334859;
+  --series-3: #14b8a6;
   --series-4: #f79009;
 
   /* Layered shadows */
-  --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.05);
-  --shadow-lift: 0 4px 12px rgba(15, 23, 42, 0.08), 0 16px 32px rgba(79, 70, 229, 0.08);
-  --shadow-glass: 0 12px 40px rgba(15, 23, 42, 0.14);
+  --shadow-soft: 0 2px 6px rgba(22, 43, 54, 0.04), 0 8px 24px rgba(11, 155, 108, 0.05);
+  --shadow-lift: 0 6px 16px rgba(22, 43, 54, 0.07), 0 16px 32px rgba(11, 155, 108, 0.1);
+  --shadow-glass: 0 16px 44px rgba(22, 43, 54, 0.12);
 
   /* Spacing & radii */
   --s1: 4px;
@@ -76,58 +78,35 @@
   --s5: 24px;
   --s6: 32px;
   --radius: 14px;
-  --sidebar: 252px;
+  --sidebar: 248px;
 
   --font-ui: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
   --font-num: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
   --font-hi: "Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif;
 }
 
-/* Role accents (Light) */
-[data-role="admin"] {
-  --role-accent: #4f46e5;
-  --role-accent-strong: #4338ca;
-  --role-accent-soft: #eef2ff;
-  --role-accent-tint: #c7d2fe;
-  --role-gradient: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
-}
-[data-role="front_desk"],
-[data-role="coordinator"] {
-  --role-accent: #0d9488;
-  --role-accent-strong: #0f766e;
-  --role-accent-soft: #f0fdfa;
-  --role-accent-tint: #99f6e4;
-  --role-gradient: linear-gradient(135deg, #0fb5ae 0%, #0d9488 100%);
-}
-[data-role="clinician"] {
-  --role-accent: #2563eb;
-  --role-accent-strong: #1d4ed8;
-  --role-accent-soft: #eff6ff;
-  --role-accent-tint: #bfdbfe;
-  --role-gradient: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
-}
-[data-role="leader"] {
-  --role-accent: #8b5cf6;
-  --role-accent-strong: #7c3aed;
-  --role-accent-soft: #f5f3ff;
-  --role-accent-tint: #ddd6fe;
-  --role-gradient: linear-gradient(135deg, #8b5cf6 0%, #c026d3 100%);
-}
-
-/* True Dark Mode */
+/* Dark Mode (Deep Clinical Slate + Emerald Glow) */
 [data-theme="dark"] {
-  --bg: #0e1424;
-  --surface: #141c31;
-  --surface-2: #1c2640;
-  --surface-glass: rgba(20, 28, 49, 0.8);
-  --ink: #f1f5f9;
-  --ink-2: #cbd5e1;
-  --ink-muted: #94a3b8;
-  --line: #263352;
-  --line-strong: #364770;
-  --slate: #0b101d;
-  --slate-2: #1c2640;
-  --synthetic-bg: #1e2943;
+  --bg: #0d171d;
+  --surface: #13212a;
+  --surface-2: #1a2d38;
+  --surface-glass: rgba(19, 33, 42, 0.9);
+  --sidebar-bg: #0f1a22;
+  --sidebar-card: #162530;
+  --ink: #eef6f3;
+  --ink-2: #b9cdc5;
+  --ink-muted: #8aa59c;
+  --line: #233845;
+  --line-strong: #314c5c;
+  --slate: #0f1a22;
+  --slate-2: #1c2e3a;
+  --synthetic-bg: #182a35;
+
+  --role-accent: #10b981;
+  --role-accent-strong: #059669;
+  --role-accent-soft: rgba(16, 185, 129, 0.15);
+  --role-accent-tint: rgba(16, 185, 129, 0.35);
+  --role-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
 
   --red-text: #fda29b;
   --red-soft: rgba(217, 45, 32, 0.16);
@@ -141,39 +120,13 @@
   --green-soft: rgba(18, 183, 106, 0.16);
   --green-border: rgba(18, 183, 106, 0.45);
 
-  --info: #60a5fa;
-  --info-soft: rgba(37, 99, 235, 0.18);
-  --info-border: rgba(96, 165, 250, 0.4);
+  --info: #38bdf8;
+  --info-soft: rgba(14, 116, 144, 0.22);
+  --info-border: rgba(56, 189, 248, 0.35);
 
-  --shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.3), 0 10px 26px rgba(0, 0, 0, 0.28);
-  --shadow-lift: 0 6px 18px rgba(0, 0, 0, 0.4), 0 20px 40px rgba(79, 70, 229, 0.18);
-  --shadow-glass: 0 16px 48px rgba(0, 0, 0, 0.45);
-}
-
-[data-theme="dark"][data-role="admin"] {
-  --role-accent: #818cf8;
-  --role-accent-strong: #6366f1;
-  --role-accent-soft: rgba(99, 102, 241, 0.16);
-  --role-accent-tint: rgba(129, 140, 248, 0.35);
-}
-[data-theme="dark"][data-role="front_desk"],
-[data-theme="dark"][data-role="coordinator"] {
-  --role-accent: #2dd4bf;
-  --role-accent-strong: #14b8a6;
-  --role-accent-soft: rgba(20, 184, 166, 0.16);
-  --role-accent-tint: rgba(45, 212, 191, 0.35);
-}
-[data-theme="dark"][data-role="clinician"] {
-  --role-accent: #60a5fa;
-  --role-accent-strong: #3b82f6;
-  --role-accent-soft: rgba(59, 130, 246, 0.16);
-  --role-accent-tint: rgba(96, 165, 250, 0.35);
-}
-[data-theme="dark"][data-role="leader"] {
-  --role-accent: #c084fc;
-  --role-accent-strong: #a855f7;
-  --role-accent-soft: rgba(168, 85, 247, 0.16);
-  --role-accent-tint: rgba(192, 132, 252, 0.35);
+  --shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 26px rgba(0, 0, 0, 0.25);
+  --shadow-lift: 0 6px 18px rgba(0, 0, 0, 0.38), 0 18px 36px rgba(16, 185, 129, 0.12);
+  --shadow-glass: 0 16px 48px rgba(0, 0, 0, 0.48);
 }
 
 @layer base {
@@ -218,10 +171,10 @@
   h3 {
     font-size: 1rem;
   }
-  a {
+  :where(a) {
     color: var(--role-accent-strong);
   }
-  [data-theme="dark"] a {
+  :where([data-theme="dark"]) :where(a) {
     color: var(--role-accent);
   }
   :focus-visible {
@@ -241,7 +194,7 @@
   }
 }
 
-/* ---------------- Legacy & shared utility classes upgraded to Design System */
+/* ---------------- Shell & shared utility classes */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -397,12 +350,12 @@
   background: var(--role-gradient);
   border-color: transparent;
   color: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
+  box-shadow: 0 2px 8px rgba(11, 155, 108, 0.25);
 }
 .btn.primary:hover:not(:disabled) {
   filter: brightness(1.06);
   transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.3);
+  box-shadow: 0 6px 16px rgba(11, 155, 108, 0.3);
 }
 .btn.danger {
   border-color: var(--red-border);
@@ -801,7 +754,7 @@ table.data th.num {
   box-shadow: var(--shadow-glass);
 }
 .dialog::backdrop {
-  background: rgba(14, 20, 36, 0.6);
+  background: rgba(22, 43, 54, 0.55);
   backdrop-filter: blur(4px);
 }
 .dialog-head {
@@ -917,7 +870,7 @@ table.data th.num {
 }
 .driver-bar.up { background: var(--red); }
 .driver-bar.down {
-  background: var(--brand-teal);
+  background: var(--brand-emerald);
   border-radius: 999px 0 0 999px;
   margin-left: auto;
 }
@@ -1003,12 +956,12 @@ table.data th.num {
 /* Tour */
 .tour-root { position: fixed; inset: 0; z-index: 100; }
 .tour-backdrop { position: fixed; inset: 0; background: transparent; }
-.tour-backdrop.dim { background: rgba(14, 20, 36, 0.65); }
+.tour-backdrop.dim { background: rgba(22, 43, 54, 0.6); }
 .tour-spotlight {
   position: fixed;
   border-radius: 14px;
   pointer-events: none;
-  box-shadow: 0 0 0 4px var(--role-accent), 0 0 0 9999px rgba(14, 20, 36, 0.6);
+  box-shadow: 0 0 0 4px var(--role-accent), 0 0 0 9999px rgba(22, 43, 54, 0.58);
   transition: top 0.3s ease, left 0.3s ease, width 0.3s ease, height 0.3s ease;
 }
 .tour-pop {
@@ -1036,7 +989,7 @@ table.data th.num {
 .dropzone { border: 2px dashed var(--role-accent-tint); border-radius: 1rem; padding: var(--s4); background: var(--role-accent-soft); }
 .dropzone.drag { border-color: var(--role-accent); }
 .report-text { white-space: pre-wrap; font-family: var(--font-ui); font-size: 0.88rem; background: var(--surface-2); border: 1px solid var(--line); border-radius: 0.875rem; padding: var(--s3); max-height: 420px; overflow: auto; margin: 0; }
-.phone { margin-top: var(--s3); max-width: 360px; border: 8px solid #1e293b; border-radius: 22px; padding: var(--s3); background: #e5ddd5; color: #111827; }
+.phone { margin-top: var(--s3); max-width: 360px; border: 8px solid #243442; border-radius: 22px; padding: var(--s3); background: #e5ddd5; color: #111827; }
 .phone-head { font-size: 0.8rem; font-weight: 600; margin-bottom: var(--s2); display: flex; gap: var(--s2); align-items: center; }
 .phone .sim { background: #f79009; color: #111827; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; }
 .bubble { background: #dcf8c6; color: #111827; border-radius: 10px; padding: var(--s2) var(--s3); white-space: pre-wrap; font-size: 0.86rem; max-height: 260px; overflow: auto; }

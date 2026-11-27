@@ -71,7 +71,7 @@ export function CoordinatorDashboard() {
   const k = data.kpis;
   const waiting = handovers.data?.items ?? [];
   const activityChart = [
-    { name: "Pending", value: k.pending_activities, fill: "#0FB5AE" },
+    { name: "Pending", value: k.pending_activities, fill: "#0B9B6C" },
     { name: "Overdue", value: k.overdue_activities, fill: "#D92D20" },
     { name: "Completed", value: k.completed_activities, fill: "#12B76A" },
     { name: "Escalated", value: k.escalated_cases, fill: "#F79009" },

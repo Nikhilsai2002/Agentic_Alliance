@@ -2,8 +2,8 @@ import { useState, type ReactNode } from "react";
 import { BarChart3, Table as TableIcon } from "lucide-react";
 import { Card } from "./Card";
 
-/** Colour-blind-safe chart palette (teal, indigo, violet, amber, rose). */
-export const CHART_PALETTE = ["#0FB5AE", "#4F46E5", "#8B5CF6", "#F79009", "#D92D20"] as const;
+/** Colour-blind-safe emerald & slate palette. */
+export const CHART_PALETTE = ["#0B9B6C", "#243442", "#14B8A6", "#F79009", "#D92D20"] as const;
 
 export function ChartCard({
   title,

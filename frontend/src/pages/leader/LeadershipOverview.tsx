@@ -262,8 +262,8 @@ export function LeadershipOverview() {
                   <YAxis unit="%" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                   <ReTooltip contentStyle={{ background: "var(--surface)", borderColor: "var(--line)", borderRadius: "12px", fontSize: "12px" }} />
                   <Legend wrapperStyle={{ fontSize: "12px" }} />
-                  <Bar dataKey="predicted" name="Mean predicted %" fill="#4F46E5" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="observed" name="Observed % (SIMULATED)" fill="#0FB5AE" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="predicted" name="Mean predicted %" fill="#243442" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="observed" name="Observed % (SIMULATED)" fill="#0B9B6C" radius={[6, 6, 0, 0]} />
                 </ReBarChart>
               </ResponsiveContainer>
             </div>
@@ -301,7 +301,7 @@ export function LeadershipOverview() {
                     <YAxis unit="%" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                     <ReTooltip contentStyle={{ background: "var(--surface)", borderColor: "var(--line)", borderRadius: "12px", fontSize: "12px" }} />
                     <Legend wrapperStyle={{ fontSize: "12px" }} />
-                    <Line type="monotone" dataKey="ratePct" name="Verified readmission %" stroke="#8B5CF6" strokeWidth={3} dot={{ r: 4 }} connectNulls />
+                    <Line type="monotone" dataKey="ratePct" name="Verified readmission %" stroke="#0B9B6C" strokeWidth={3} dot={{ r: 4 }} connectNulls />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -339,8 +339,8 @@ export function LeadershipOverview() {
                 >
                   <defs>
                     <linearGradient id="deptGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#8B5CF6" />
-                      <stop offset="100%" stopColor="#4F46E5" />
+                      <stop offset="0%" stopColor="#0B9B6C" />
+                      <stop offset="100%" stopColor="#14B8A6" />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
@@ -382,7 +382,7 @@ export function LeadershipOverview() {
                   <ReTooltip contentStyle={{ background: "var(--surface)", borderColor: "var(--line)", borderRadius: "12px", fontSize: "12px" }} />
                   <Bar dataKey="count" name="Messages" radius={[8, 8, 0, 0]}>
                     {s.messaging_funnel.map((entry, idx) => (
-                      <Cell key={entry.step} fill={["#4F46E5", "#0FB5AE", "#8B5CF6", "#12B76A"][idx % 4]} />
+                      <Cell key={entry.step} fill={["#243442", "#0B9B6C", "#14B8A6", "#12B76A"][idx % 4]} />
                     ))}
                   </Bar>
                 </ReBarChart>

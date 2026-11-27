@@ -18,9 +18,10 @@ export default {
         "ink-2": "var(--ink-2)",
         line: "var(--line)",
         brand: {
+          emerald: "#0B9B6C",
+          mint: "#DDF4EA",
+          slate: "#243442",
           teal: "#0FB5AE",
-          indigo: "#4F46E5",
-          violet: "#8B5CF6",
         },
         role: {
           DEFAULT: "var(--role-accent)",

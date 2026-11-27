@@ -258,8 +258,8 @@ export function FrontDeskDashboard() {
   }
 
   const msgChartData = [
-    { name: "Scheduled", value: s.messaging_queue.counts.scheduled, fill: "#4F46E5" },
-    { name: "Sent", value: s.messaging_queue.counts.sent, fill: "#0FB5AE" },
+    { name: "Scheduled", value: s.messaging_queue.counts.scheduled, fill: "#334859" },
+    { name: "Sent", value: s.messaging_queue.counts.sent, fill: "#0B9B6C" },
     { name: "Replied", value: s.messaging_queue.counts.replied, fill: "#12B76A" },
     { name: "Failed", value: s.messaging_queue.counts.failed, fill: "#D92D20" },
   ];

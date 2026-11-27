@@ -486,8 +486,8 @@ export function AdminDashboard() {
                 <ReBarChart data={s.users_by_role} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
                   <defs>
                     <linearGradient id="adminBarGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#4F46E5" stopOpacity={0.95} />
-                      <stop offset="100%" stopColor="#8B5CF6" stopOpacity={0.75} />
+                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.95} />
+                      <stop offset="100%" stopColor="#14B8A6" stopOpacity={0.78} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
@@ -528,8 +528,8 @@ export function AdminDashboard() {
                 <AreaChart data={s.login_trend} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
                   <defs>
                     <linearGradient id="loginAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#0FB5AE" stopOpacity={0.45} />
-                      <stop offset="100%" stopColor="#4F46E5" stopOpacity={0.04} />
+                      <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.42} />
+                      <stop offset="100%" stopColor="#0B9B6C" stopOpacity={0.03} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
@@ -543,7 +543,7 @@ export function AdminDashboard() {
                       fontSize: "12px",
                     }}
                   />
-                  <Area type="monotone" dataKey="logins" name="Sign-ins" stroke="#0FB5AE" strokeWidth={2.5} fill="url(#loginAreaGrad)" />
+                  <Area type="monotone" dataKey="logins" name="Sign-ins" stroke="#0B9B6C" strokeWidth={2.5} fill="url(#loginAreaGrad)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

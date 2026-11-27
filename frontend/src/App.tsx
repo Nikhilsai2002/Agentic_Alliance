@@ -75,7 +75,7 @@ interface NavItem {
 const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: string; items: NavItem[] }[] }> = {
   admin: {
     home: "/admin",
-    accentLabel: "Admin · Indigo",
+    accentLabel: "Admin · Operations",
     groups: [
       {
         title: "Hospital",
@@ -105,7 +105,7 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
   },
   front_desk: {
     home: "/front-desk",
-    accentLabel: "Front Desk · Teal",
+    accentLabel: "Front Desk · Intake",
     groups: [
       {
         title: "Front desk",
@@ -119,7 +119,7 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
   },
   clinician: {
     home: "/doctor",
-    accentLabel: "Doctor · Blue",
+    accentLabel: "Doctor · Clinical",
     groups: [
       {
         title: "Clinical",
@@ -134,7 +134,7 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
   },
   coordinator: {
     home: "/coordinator",
-    accentLabel: "Coordinator · Teal",
+    accentLabel: "Coordinator · Outreach",
     groups: [
       {
         title: "Care coordination",
@@ -156,7 +156,7 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
   },
   leader: {
     home: "/leadership",
-    accentLabel: "Leadership · Violet",
+    accentLabel: "Leadership · Analytics",
     groups: [
       {
         title: "Performance",
@@ -405,8 +405,8 @@ function GlobalSearch({ role }: { role: Role }) {
   if (!allowed) return null;
 
   return (
-    <div ref={wrapRef} className="relative flex-1 max-w-sm hidden md:block">
-      <Search className="w-4 h-4 text-ink-2 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+    <div ref={wrapRef} className="relative flex-1 max-w-md hidden md:block">
+      <Search className="w-4 h-4 text-ink-3 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
       <input
         type="search"
         value={q}
@@ -417,7 +417,7 @@ function GlobalSearch({ role }: { role: Role }) {
         }}
         placeholder="Search patients, MRN, encounter…"
         aria-label="Global search for patients and encounters"
-        className="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm rounded-xl border border-[color:var(--line-strong)] bg-surface-2/60 focus:bg-surface text-ink"
+        className="w-full pl-10 pr-8 py-2 text-xs sm:text-sm rounded-full border border-[color:var(--line)] bg-[#EAF5F0]/75 dark:bg-surface-2/80 focus:bg-surface text-ink placeholder:text-ink-3 transition-colors"
       />
       {q && (
         <button
@@ -572,108 +572,7 @@ function Shell({ health }: { health: Health }) {
     <div className="app-shell">
       <SimulatedTimeBanner health={health} />
 
-      {/* Topbar */}
-      <header className="sticky top-0 z-40 border-b border-[color:var(--line)] bg-[var(--surface-glass)] backdrop-blur-xl px-2.5 sm:px-5 h-16 flex items-center gap-2 sm:gap-3">
-        <button
-          type="button"
-          className="lg:hidden p-1.5 sm:p-2 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 shrink-0"
-          aria-expanded={menuOpen}
-          aria-label="Toggle navigation menu"
-          onClick={() => setMenuOpen((o) => !o)}
-        >
-          <Menu className="w-4 h-4" />
-        </button>
-
-        <NavLink to="/" className="inline-flex items-center gap-2 no-underline shrink-0">
-          <span className="w-8 h-8 rounded-xl bg-[image:var(--brand-gradient)] flex items-center justify-center text-white shadow-sm">
-            <HeartPulse className="w-4 h-4" aria-hidden="true" />
-          </span>
-          <span className="font-extrabold text-sm sm:text-base tracking-tight text-ink">CareGuard AI</span>
-        </NavLink>
-
-        {health.demo_mode && (
-          <span className="hidden sm:inline-flex">
-            <SyntheticBadge label="DEMO · SYNTHETIC" />
-          </span>
-        )}
-
-        <GlobalSearch role={user.role} />
-
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {(user.role === "front_desk" || user.role === "clinician") && (
-            <button
-              type="button"
-              onClick={() => openIcd9Finder()}
-              title="Look up ICD-9 codes"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink text-xs font-semibold hover:border-role"
-            >
-              <FileSearch className="w-3.5 h-3.5 text-role" aria-hidden="true" />
-              <span>ICD-9</span>
-            </button>
-          )}
-
-          {user.role !== "front_desk" && <NotificationsBell role={user.role} />}
-
-          <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-role-soft text-role border border-[color:var(--role-accent-tint)]">
-            {ROLE_LABEL[user.role]}
-            {user.department_name && <span className="opacity-80">· {user.department_name}</span>}
-          </span>
-
-          <ThemeToggle compact />
-
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label="Open user menu"
-                className="inline-flex items-center gap-2 p-1 sm:pl-1.5 sm:pr-2.5 sm:py-1 rounded-xl border border-[color:var(--line-strong)] bg-surface hover:bg-surface-2 transition-colors"
-              >
-                <Avatar name={user.full_name} size="sm" />
-                <span className="hidden sm:block text-left leading-tight">
-                  <span className="block text-xs font-bold text-ink">{user.full_name}</span>
-                  <span className="block text-[10px] text-ink-2">{user.department_name ?? ROLE_LABEL[user.role]}</span>
-                </span>
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="end"
-                sideOffset={6}
-                className="z-50 min-w-[220px] rounded-2xl border border-[color:var(--line)] bg-surface shadow-glass p-1.5 text-sm"
-              >
-                <div className="px-3 py-2 border-b border-[color:var(--line)] mb-1">
-                  <div className="font-bold text-xs text-ink">{user.full_name}</div>
-                  <div className="text-[11px] text-ink-2">
-                    {ROLE_LABEL[user.role]} {user.department_name ? `· ${user.department_name}` : ""}
-                  </div>
-                </div>
-                <DropdownMenu.Item
-                  data-tour="guide"
-                  onSelect={() => setTourOpen(true)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink hover:bg-surface-2 cursor-pointer outline-none"
-                >
-                  <HelpCircle className="w-4 h-4 text-role" aria-hidden="true" /> Guided tour
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  onSelect={() => nav("/account/password")}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink hover:bg-surface-2 cursor-pointer outline-none"
-                >
-                  <KeyRound className="w-4 h-4 text-ink-2" aria-hidden="true" /> Change password
-                </DropdownMenu.Item>
-                <DropdownMenu.Separator className="my-1 h-px bg-[color:var(--line)]" />
-                <DropdownMenu.Item
-                  onSelect={logout}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--red-text)] hover:bg-[var(--red-soft)] cursor-pointer outline-none"
-                >
-                  <LogOut className="w-4 h-4" aria-hidden="true" /> Sign out
-                </DropdownMenu.Item>
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-        </div>
-      </header>
-
-      {/* Main layout: collapsible sidebar + content */}
+      {/* Main layout: Deep Slate full-height sidebar + White topbar + Mint clinical canvas */}
       <div className="flex flex-1 min-h-0 relative">
         {menuOpen && (
           <div
@@ -685,15 +584,29 @@ function Shell({ health }: { health: Health }) {
 
         <aside
           aria-label="Main navigation"
-          className={`fixed lg:sticky top-16 bottom-0 left-0 z-30 lg:z-10 h-[calc(100vh-4rem)] flex flex-col border-r border-[color:var(--line)] bg-surface transition-all duration-200 shrink-0 ${
+          className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 lg:z-20 h-screen lg:h-[100dvh] flex flex-col bg-[var(--sidebar-bg)] text-slate-200 border-r border-slate-800/40 transition-all duration-200 shrink-0 ${
             menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${collapsed ? "w-[72px]" : "w-[248px]"}`}
+          } ${collapsed ? "w-[74px]" : "w-[248px]"}`}
         >
+          {/* Sidebar Brand Header matching Reference Image 2 */}
+          <div className={`h-16 flex items-center gap-2.5 px-4 border-b border-white/10 shrink-0 ${collapsed ? "justify-center px-2" : ""}`}>
+            <NavLink to="/" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-2.5 no-underline">
+              <span className="w-9 h-9 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm shrink-0">
+                <HeartPulse className="w-5 h-5" aria-hidden="true" />
+              </span>
+              {!collapsed && (
+                <span className="font-extrabold text-base tracking-tight text-white">
+                  CareGuard<span className="text-[#34D399]">+</span>
+                </span>
+              )}
+            </NavLink>
+          </div>
+
           <div className="flex-1 overflow-y-auto p-3 space-y-5">
             {roleNav!.groups.map((g) => (
               <div key={g.title} className="space-y-1">
                 {!collapsed && (
-                  <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     {g.title}
                   </div>
                 )}
@@ -709,8 +622,8 @@ function Shell({ health }: { health: Health }) {
                       className={({ isActive }) =>
                         `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold no-underline transition-all ${
                           isActive
-                            ? "bg-[image:var(--role-gradient)] text-white shadow-sm"
-                            : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                            ? "bg-[#0B9B6C] text-white shadow-sm"
+                            : "text-slate-300 hover:bg-white/10 hover:text-white"
                         } ${collapsed ? "justify-center px-2" : ""}`
                       }
                     >
@@ -723,20 +636,148 @@ function Shell({ health }: { health: Health }) {
             ))}
           </div>
 
-          <div className="p-3 border-t border-[color:var(--line)] hidden lg:flex items-center justify-between">
-            {!collapsed && <span className="text-[11px] font-semibold text-ink-2 truncate">{roleNav!.accentLabel}</span>}
+          {/* Bottom Stethoscope Watermark + Need Help Card matching Reference Image 2 */}
+          {!collapsed && (
+            <div className="px-3 pb-2 space-y-2.5 relative overflow-hidden">
+              <div className="flex items-center justify-center py-1 pointer-events-none opacity-25" aria-hidden="true">
+                <Stethoscope className="w-12 h-12 text-emerald-300" />
+              </div>
+              <div className="rounded-2xl bg-[var(--sidebar-card)] border border-white/10 p-3.5 space-y-2">
+                <div className="text-xs font-bold text-white">Need Help?</div>
+                <p className="text-[11px] text-slate-300 leading-snug m-0">
+                  Walk through your role workspace with our guided tour.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTourOpen(true);
+                  }}
+                  className="w-full py-1.5 px-3 rounded-xl bg-[#DDF4EA] text-[#077D57] hover:bg-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Guided Tour</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="p-3 border-t border-white/10 hidden lg:flex items-center justify-between">
+            {!collapsed && <span className="text-[11px] font-semibold text-slate-400 truncate">{roleNav!.accentLabel}</span>}
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="p-1.5 rounded-lg text-ink-2 hover:bg-surface-2 hover:text-ink ml-auto"
+              className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white ml-auto"
             >
               {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
             </button>
           </div>
         </aside>
 
-        <main className="main flex-1 min-w-0">
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Topbar */}
+          <header className="sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--surface-glass)] backdrop-blur-xl px-2.5 sm:px-6 h-16 flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              className="lg:hidden p-1.5 sm:p-2 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 shrink-0"
+              aria-expanded={menuOpen}
+              aria-label="Toggle navigation menu"
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <NavLink to="/" className="inline-flex lg:hidden items-center gap-2 no-underline shrink-0">
+              <span className="w-8 h-8 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm">
+                <HeartPulse className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="font-extrabold text-sm tracking-tight text-ink">CareGuard+</span>
+            </NavLink>
+
+            <GlobalSearch role={user.role} />
+
+            {health.demo_mode && (
+              <span className="hidden xl:inline-flex shrink-0">
+                <SyntheticBadge label="DEMO · SYNTHETIC" />
+              </span>
+            )}
+
+            <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {(user.role === "front_desk" || user.role === "clinician") && (
+                <button
+                  type="button"
+                  onClick={() => openIcd9Finder()}
+                  title="Look up ICD-9 codes"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink text-xs font-semibold hover:border-role"
+                >
+                  <FileSearch className="w-3.5 h-3.5 text-role" aria-hidden="true" />
+                  <span>ICD-9</span>
+                </button>
+              )}
+
+              {user.role !== "front_desk" && <NotificationsBell role={user.role} />}
+
+              <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-role-soft text-role border border-[color:var(--role-accent-tint)]">
+                {ROLE_LABEL[user.role]}
+                {user.department_name && <span className="opacity-80">· {user.department_name}</span>}
+              </span>
+
+              <ThemeToggle compact />
+
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Open user menu"
+                    className="inline-flex items-center gap-2 p-1 sm:pl-1.5 sm:pr-2.5 sm:py-1 rounded-xl border border-[color:var(--line-strong)] bg-surface hover:bg-surface-2 transition-colors"
+                  >
+                    <Avatar name={user.full_name} size="sm" />
+                    <span className="hidden sm:block text-left leading-tight">
+                      <span className="block text-xs font-bold text-ink">{user.full_name}</span>
+                      <span className="block text-[10px] text-ink-2">{user.department_name ?? ROLE_LABEL[user.role]}</span>
+                    </span>
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-50 min-w-[220px] rounded-2xl border border-[color:var(--line)] bg-surface shadow-glass p-1.5 text-sm"
+                  >
+                    <div className="px-3 py-2 border-b border-[color:var(--line)] mb-1">
+                      <div className="font-bold text-xs text-ink">{user.full_name}</div>
+                      <div className="text-[11px] text-ink-2">
+                        {ROLE_LABEL[user.role]} {user.department_name ? `· ${user.department_name}` : ""}
+                      </div>
+                    </div>
+                    <DropdownMenu.Item
+                      data-tour="guide"
+                      onSelect={() => setTourOpen(true)}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink hover:bg-surface-2 cursor-pointer outline-none"
+                    >
+                      <HelpCircle className="w-4 h-4 text-role" aria-hidden="true" /> Guided tour
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      onSelect={() => nav("/account/password")}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink hover:bg-surface-2 cursor-pointer outline-none"
+                    >
+                      <KeyRound className="w-4 h-4 text-ink-2" aria-hidden="true" /> Change password
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Separator className="my-1 h-px bg-[color:var(--line)]" />
+                    <DropdownMenu.Item
+                      onSelect={logout}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--red-text)] hover:bg-[var(--red-soft)] cursor-pointer outline-none"
+                    >
+                      <LogOut className="w-4 h-4" aria-hidden="true" /> Sign out
+                    </DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            </div>
+          </header>
+
+          <main className="main flex-1 min-w-0">
           <Breadcrumbs home={roleNav!.home} />
           <AnimatePresence mode="wait">
             <motion.div
@@ -780,16 +821,16 @@ function Shell({ health }: { health: Health }) {
             </motion.div>
           </AnimatePresence>
         </main>
+        <footer className="footer">
+          <span>Decision support prototype. Not a medical device. Clinicians decide.</span>
+          <span className="text-xs opacity-75">CareGuard AI · Synthetic data only</span>
+        </footer>
+      </div>
       </div>
 
       <ScrollManager />
       {(user.role === "front_desk" || user.role === "clinician") && <Icd9Finder />}
       {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
-
-      <footer className="footer">
-        <span>Decision support prototype. Not a medical device. Clinicians decide.</span>
-        <span className="text-xs opacity-75">CareGuard AI · Synthetic data only</span>
-      </footer>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-# CareGuard AI — UI Design System ("Calm clinical, vivid accents")
+# CareGuard AI — UI Design System ("Clinical Emerald + Mint Off-White + Deep Slate")
 
 ## 1. Design Tokens
 
@@ -8,22 +8,23 @@ Defined in [tailwind.config.ts](../frontend/tailwind.config.ts) and [styles.css]
 
 | Token | Light Mode | Dark Mode | Usage |
 |---|---|---|---|
-| `--bg` | `#F7F8FC` | `#0E1424` | Application canvas |
-| `--surface` | `#FFFFFF` | `#141C31` | Cards, tables, drawers, modals |
-| `--surface-2` | `#EEF2F8` | `#1C2640` | Nested wells, table headers, subtle pills |
-| `--surface-glass` | `rgba(255,255,255,0.78)` | `rgba(20,28,49,0.80)` | Login card & sticky topbar (`backdrop-blur`) |
-| `--ink` | `#111827` | `#F1F5F9` | Primary headings and body text |
-| `--ink-2` | `#4B5563` | `#CBD5E1` | Secondary labels and table metadata |
-| `--line` | `#E2E8F0` | `#263352` | Card hairlines and dividers |
+| `--bg` | `#F3FAF7` | `#0D171D` | Mint-tinted clinical canvas |
+| `--surface` | `#FFFFFF` | `#13212A` | Cards, tables, drawers, modals |
+| `--surface-2` | `#EAF5F0` | `#1A2B36` | Nested wells, table headers, pill search, sparkline wells |
+| `--surface-glass` | `rgba(255,255,255,0.88)` | `rgba(19,33,42,0.88)` | Sticky topbar & modal glass (`backdrop-blur`) |
+| `--sidebar-bg` | `#243442` | `#0F1A22` | Persistent dark slate navigation rail |
+| `--ink` | `#1E2C36` | `#EDF5F2` | Primary headings and body text |
+| `--ink-2` | `#526470` | `#B2C5BE` | Secondary labels and table metadata |
+| `--line` | `#DFECE6` | `#233744` | Card hairlines and dividers |
 
-### Brand Gradient & Role Accents
+### Brand Accent & Role Accents
 
-- **Brand gradient:** `linear-gradient(135deg, #0FB5AE 0%, #4F46E5 52%, #8B5CF6 100%)` — used for hero KPI gradient borders, login showpiece, brand mark, and primary highlights.
+- **Primary Clinical Emerald:** `#0B9B6C` (hover `#077D57`, soft `#E6F7F0`) — active navigation pill, primary CTAs, chart area/bar fills.
 - **Role accents (`[data-role]`):**
-  - **Admin:** Indigo (`#4F46E5` light / `#818CF8` dark)
-  - **Front Desk & Coordinator:** Teal (`#0D9488` light / `#2DD4BF` dark)
-  - **Doctor (`clinician`):** Blue (`#2563EB` light / `#60A5FA` dark)
-  - **Leadership (`leader`):** Violet / Magenta (`#8B5CF6` light / `#C084FC` dark)
+  - **Admin:** Deep Slate + Emerald (`#243442` light / `#34D399` dark)
+  - **Front Desk & Coordinator:** Clinical Emerald (`#0B9B6C` light / `#10B981` dark)
+  - **Doctor (`clinician`):** Clinical Teal-Emerald (`#0B9B6C` light / `#34D399` dark)
+  - **Leadership (`leader`):** Forest Emerald (`#059669` light / `#34D399` dark)
 
 ### Reserved Semantic Colours (Never Decorative)
 

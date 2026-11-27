@@ -204,7 +204,7 @@ function SlaRing({ pctValue, breached, hours }: { pctValue: number; breached: bo
   const r = 18;
   const circ = 2 * Math.PI * r;
   const offset = circ * (1 - Math.min(1, pctValue / 100));
-  const color = breached ? "#D92D20" : pctValue >= 75 ? "#F79009" : "#2563EB";
+  const color = breached ? "#D92D20" : pctValue >= 75 ? "#F79009" : "#0B9B6C";
   return (
     <div className="inline-flex items-center gap-2">
       <svg width="44" height="44" viewBox="0 0 44 44" className="-rotate-90" aria-hidden="true">
@@ -537,7 +537,7 @@ export function DoctorDashboard() {
                           ? "#D92D20"
                           : entry.stage === "DISCHARGE_POSTPONED"
                           ? "#F79009"
-                          : "#2563EB";
+                          : "#334859";
                       return <Cell key={entry.stage} fill={fill} />;
                     })}
                   </Bar>
@@ -571,7 +571,7 @@ export function DoctorDashboard() {
                     <XAxis dataKey="reason" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                     <ReTooltip contentStyle={{ background: "var(--surface)", borderColor: "var(--line)", borderRadius: "12px", fontSize: "12px" }} />
-                    <Bar dataKey="count" name="Count" fill="#2563EB" radius={[8, 8, 0, 0]} />
+                    <Bar dataKey="count" name="Count" fill="#0B9B6C" radius={[8, 8, 0, 0]} />
                   </ReBarChart>
                 </ResponsiveContainer>
               </div>
@@ -650,15 +650,15 @@ export function DoctorDashboard() {
                     >
                       <defs>
                         <linearGradient id="trajGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#2563EB" stopOpacity={0.45} />
-                          <stop offset="100%" stopColor="#0FB5AE" stopOpacity={0.05} />
+                          <stop offset="0%" stopColor="#0B9B6C" stopOpacity={0.42} />
+                          <stop offset="100%" stopColor="#14B8A6" stopOpacity={0.04} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
                       <XAxis dataKey="stage" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                       <YAxis domain={[0, 50]} unit="%" tick={{ fontSize: 11, fill: "var(--ink-2)" }} />
                       <ReTooltip contentStyle={{ background: "var(--surface)", borderColor: "var(--line)", borderRadius: "12px", fontSize: "12px" }} />
-                      <Area type="monotone" dataKey="pct" name="Risk %" stroke="#2563EB" strokeWidth={2.5} fill="url(#trajGrad)" />
+                      <Area type="monotone" dataKey="pct" name="Risk %" stroke="#0B9B6C" strokeWidth={2.5} fill="url(#trajGrad)" />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
