@@ -1,0 +1,13 @@
+mrn,full_name,department,age,gender,admission_type_id,admission_source_id,time_in_hospital,num_lab_procedures,num_procedures,num_medications,number_outpatient,number_emergency,number_inpatient,diag_1,number_diagnoses,preferred_language,diag_2,diag_3,max_glu_serum,A1Cresult,change,diabetesMed,insulin,is_synthetic,doctor_username,coordinator_username,ward,bed_number
+P2001,Meenakshi Sundaram,Cardiology,[70-80),Female,1,7,7,62,1,21,0,2,3,428,9,ta,250.02,403,,>8,Ch,Yes,Up,true,drrao,coordanita,Ward 3,14
+P2002,Arvind Menon,Cardiology,[60-70),Male,1,7,4,48,2,16,1,0,1,414,8,en,250,401,,>7,No,Yes,Steady,true,drrao,coordanita,Ward 3,15
+P2003,Fatima Sheikh,Cardiology,[80-90),Female,2,1,5,55,0,18,0,1,2,427,9,hi,428,585,,Norm,Ch,Yes,Down,true,drrao,coordanita,Ward 3,16
+P2004,Rohan Kulkarni,Endocrinology,[50-60),Male,1,7,3,40,0,14,0,1,0,250.13,6,mr,276,401,>200,>8,Ch,Yes,Up,true,drrao,coordanita,Ward 5,2
+P2005,Sunita Agarwal,Endocrinology,[40-50),Female,3,1,2,35,1,10,2,0,0,250.02,5,hi,272,,,Norm,No,Yes,Steady,true,drrao,coordanita,Ward 5,3
+P2006,Joseph Mathew,Pulmonology,[70-80),Male,1,7,6,58,1,19,0,3,2,491,9,en,428,250,,,Ch,Yes,Up,true,drrao,coordanita,Ward 2,7
+P2007,Kavitha Reddy,Pulmonology,[60-70),Female,1,7,3,44,0,12,0,0,0,486,7,te,250,401,,>7,No,Yes,No,true,drrao,coordanita,Ward 2,8
+P2008,Imran Qureshi,Neurology,[60-70),Male,1,7,5,50,2,15,0,1,1,434,8,hi,250.02,401,,>8,Ch,Yes,Steady,true,drrao,coordanita,Ward 6,4
+P2009,Lalitha Krishnan,Neurology,[80-90),Female,2,7,8,66,1,22,1,2,4,435,9,ta,428,250,,,Ch,Yes,Up,true,drrao,coordanita,Ward 6,5
+P2010,Deepak Yadav,General Medicine,[50-60),Male,1,7,3,38,0,11,0,0,0,682,6,hi,250,,,Norm,No,Yes,No,true,drrao,coordanita,Ward 1,10
+P2011,Shanthi Pillai,General Medicine,[70-80),Female,1,7,9,71,2,24,0,2,5,584,9,ml,428,250.4,>300,>8,Ch,Yes,Up,true,drrao,coordanita,Ward 1,11
+P2012,Harish Gowda,General Medicine,[40-50),Male,3,1,1,22,0,6,1,0,0,715,4,kn,,,,,No,No,No,true,,,Ward 1,12
