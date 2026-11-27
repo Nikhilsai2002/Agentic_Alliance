@@ -39,10 +39,17 @@ def free_beds(db: Session, dept: Department, exclude_encounter_id: int | None = 
 
 def allocate(db: Session, dept: Department, bed: str | None, ward: str | None = None,
              exclude_encounter_id: int | None = None) -> tuple[str | None, str | None]:
-    """Return (ward, bed). Empty bed -> the first vacant bed; a chosen bed must be vacant."""
-    if not dept.bed_count:
-        return (ward or None), (bed or None)
+    """Return (ward, bed). Empty bed -> auto-assigned next vacant bed from live occupancy."""
     bed = (bed or "").strip()
+    taken = occupied(db, dept, exclude_encounter_id)
+    if not dept.bed_count:
+        if not bed and not (ward or "").strip():
+            # Allocate next sequential bed number based on current department occupancy
+            next_n = 1
+            while str(next_n) in taken:
+                next_n += 1
+            return ward_for(dept, next_n), str(next_n)
+        return (ward or None), (bed or None)
     free = free_beds(db, dept, exclude_encounter_id)
     if not bed:
         if not free:
@@ -55,7 +62,7 @@ def allocate(db: Session, dept: Department, bed: str | None, ward: str | None = 
                                   "message": f"Bed must be a number from 1 to {dept.bed_count} "
                                              f"in {dept.name}"})
     if int(bed) not in free:
-        who = occupied(db, dept, exclude_encounter_id).get(str(int(bed)))
+        who = taken.get(str(int(bed)))
         raise HTTPException(409, {"code": "bed_occupied",
                                   "message": f"Bed {int(bed)} in {dept.name} is occupied"
                                              + (f" ({who.encounter_code})" if who else "")})
@@ -65,10 +72,20 @@ def allocate(db: Session, dept: Department, bed: str | None, ward: str | None = 
 def summary(db: Session, dept: Department, exclude_encounter_id: int | None = None) -> dict:
     free = free_beds(db, dept, exclude_encounter_id)
     taken = occupied(db, dept, exclude_encounter_id)
+    admitted_count = len(list(db.scalars(select(Encounter.id).where(
+        Encounter.department_id == dept.id, Encounter.status == EncounterStatus.ADMITTED
+    ))))
+    if dept.bed_count:
+        next_info = {"ward": ward_for(dept, free[0]), "bed": str(free[0])} if free else None
+    else:
+        next_n = 1
+        while str(next_n) in taken:
+            next_n += 1
+        next_info = {"ward": ward_for(dept, next_n), "bed": str(next_n)}
     return {
         "department_id": dept.id, "department": dept.name, "bed_count": dept.bed_count,
         "automatic": bool(dept.bed_count), "free_count": len(free),
-        "occupied_count": (dept.bed_count - len(free)) if dept.bed_count else len(taken),
-        "next": ({"ward": ward_for(dept, free[0]), "bed": str(free[0])} if free else None),
+        "occupied_count": (dept.bed_count - len(free)) if dept.bed_count else admitted_count,
+        "next": next_info,
         "free": [{"ward": ward_for(dept, n), "bed": str(n)} for n in free],
     }

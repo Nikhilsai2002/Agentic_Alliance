@@ -47,6 +47,16 @@ def test_beds_are_auto_assigned_from_vacancies(login, db):
                     json={"bed_number": "1"}).status_code == 200
 
 
+def test_beds_auto_assigned_from_count_when_bed_count_unset(login, db):
+    d = _ward_dept(db, "Uncapped Ward", beds=None)
+    fd = login("frontdesk")
+    first = fd.post("/api/encounters", json=admission(db, department_id=d.id, ward="", bed_number=""))
+    second = fd.post("/api/encounters", json=admission(db, department_id=d.id, ward="", bed_number=""))
+    assert first.status_code == 201 and second.status_code == 201
+    assert (first.json()["ward"], first.json()["bed_number"]) == ("Uncapped Ward Ward 1", "1")
+    assert (second.json()["ward"], second.json()["bed_number"]) == ("Uncapped Ward Ward 1", "2")
+
+
 def test_csv_import_assigns_beds_and_rejects_repeated_diagnoses(login, db):
     d = _ward_dept(db, "Import Ward", beds=2)
     fd = login("frontdesk")

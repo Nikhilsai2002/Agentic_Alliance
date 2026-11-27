@@ -31,7 +31,7 @@ interface Identity {
   last_discharge?: { encounter_code: string; discharged_at: string; days_ago: number; department_id: number; department: string; attending_id: number | null; attending: string | null; coordinator_id: number | null; number_inpatient: number | null } | null;
   within_30_days?: boolean;
 }
-interface Beds { automatic: boolean; bed_count: number | null; free_count: number; next: { ward: string; bed: string } | null; free: { ward: string; bed: string }[] }
+interface Beds { automatic: boolean; bed_count: number | null; free_count: number; occupied_count: number; next: { ward: string; bed: string } | null; free: { ward: string; bed: string }[] }
 
 interface Form {
   full_name: string; aadhaar: string; gender: string; age: string; phone_e164: string; preferred_language: string;
@@ -156,7 +156,7 @@ export function NewAdmissionPage() {
       const r = await post<EncounterSummary & { readmission: boolean }>("/api/encounters", {
         mrn: null, full_name: f.full_name, aadhaar: digits(f.aadhaar), gender: f.gender, age: f.age,
         phone_e164: f.phone_e164.trim() || null, preferred_language: f.preferred_language,
-        department_id: num("department_id"), ward: f.ward.trim() || null, bed_number: f.bed_number.trim() || null,
+        department_id: num("department_id"), ward: null, bed_number: null,
         attending_clinician_id: num("attending_clinician_id"),
         assigned_coordinator_id: f.assigned_coordinator_id ? num("assigned_coordinator_id") : null,
         admission_type_id: num("admission_type_id"), admission_source_id: num("admission_source_id"),
@@ -240,25 +240,25 @@ export function NewAdmissionPage() {
           <Section title="2. Stay and routing" tour="fd-routing">
             <Field label="Department">
               <select value={f.department_id} onChange={(e) => setF((x) => ({ ...x, department_id: e.target.value, attending_clinician_id: "", assigned_coordinator_id: "", ward: "", bed_number: "" }))}>
-                <option value="">Choose…</option>{active.map((d) => <option key={d.id} value={d.id}>{d.name}{d.bed_count != null ? ` (${Math.max(0, d.bed_count - d.occupied_beds)} beds free)` : ""}</option>)}
+                <option value="">Choose…</option>{active.map((d) => <option key={d.id} value={d.id}>{d.name}{d.bed_count != null ? ` (${Math.max(0, d.bed_count - d.occupied_beds)} beds free)` : ` (${d.occupied_beds} admitted)`}</option>)}
               </select>
             </Field>
-            {automatic ? (
-              beds!.free_count ? (
-                <Field label="Bed (auto-assigned from vacancies)" hint={`${f.ward} · ${beds!.free_count} of ${beds!.bed_count} beds free. Change only if needed.`}>
-                  <select value={f.bed_number} onChange={(e) => {
-                    const b = beds!.free.find((x) => x.bed === e.target.value);
-                    setF((x) => ({ ...x, bed_number: e.target.value, ward: b?.ward ?? x.ward }));
-                  }}>
-                    {beds!.free.map((b) => <option key={b.bed} value={b.bed}>{b.ward} · Bed {b.bed}{b.bed === beds!.next?.bed ? " (next free)" : ""}</option>)}
-                  </select>
-                </Field>
-              ) : <p className="notice alert">No free beds in this department ({beds!.bed_count} of {beds!.bed_count} occupied). Choose another department or discharge a patient first.</p>
-            ) : (
-              <div className="grid-2" style={{ gap: 12 }}>
-                <Field label="Ward" hint={f.department_id ? "Admin can set a bed count to assign beds automatically" : undefined}><input value={f.ward} onChange={(e) => set("ward", e.target.value)} placeholder="e.g. Ward 3" /></Field>
-                <Field label="Bed number"><input value={f.bed_number} onChange={(e) => set("bed_number", e.target.value)} placeholder="e.g. 12" /></Field>
-              </div>
+            {f.department_id && beds && (
+              automatic && !beds.free_count ? (
+                <p className="notice alert">
+                  No free beds in this department ({beds.bed_count} of {beds.bed_count} occupied). Choose another department or wait for a discharge.
+                </p>
+              ) : beds.next ? (
+                <div className="notice" role="status">
+                  <strong>Automatic ward &amp; bed allocation:</strong>{" "}
+                  <span>{beds.next.ward} · Bed {beds.next.bed}</span>
+                  <div className="text-xs opacity-80 mt-0.5">
+                    {automatic
+                      ? `${beds.free_count} of ${beds.bed_count} beds available — assigned automatically from live vacancies.`
+                      : `${beds.occupied_count} patients currently admitted — ward & bed assigned automatically by occupancy.`}
+                  </div>
+                </div>
+              ) : null
             )}
             <Field label="Attending doctor (required)" hint={f.department_id && !doctors.length ? "No doctors in this department yet: ask Admin to create one." : "The patient appears in this doctor's queue."}>
               <select value={f.attending_clinician_id} disabled={!f.department_id} onChange={(e) => set("attending_clinician_id", e.target.value)}>

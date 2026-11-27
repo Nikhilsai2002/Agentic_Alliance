@@ -14,8 +14,6 @@ import {
 } from "recharts";
 import {
   Activity,
-  AlertTriangle,
-  CheckCircle2,
   Clock,
   Eye,
   FileText,
@@ -276,7 +274,6 @@ export function DoctorDashboard() {
 
   const s = summary.data!;
   const k = legacy.data?.kpis;
-  const highBand = s.patients_by_band.find((b) => b.band === "HIGH");
   const filteredPatients = bandFilter ? s.patients.filter((p) => p.risk?.band === bandFilter) : s.patients;
 
   const activeTraj =
@@ -371,13 +368,11 @@ export function DoctorDashboard() {
       />
 
       {/* Top KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3" data-tour="kpis">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" data-tour="kpis">
         <KpiCard hero label="Assigned inpatients" value={num(k?.assigned_inpatients)} numericValue={k?.assigned_inpatients} hint={`${k?.awaiting_evaluation ?? 0} awaiting eval`} icon={<Stethoscope className="w-4 h-4" />} to="/doctor/queue" />
         <KpiCard label="Pending reviews" value={s.pending_reviews.length} numericValue={s.pending_reviews.length} tone={s.pending_reviews.length ? "warn" : "ok"} hint="24h review SLA" icon={<Clock className="w-4 h-4" />} to="/doctor/queue?status=READY_FOR_REVIEW" />
         <KpiCard label="Open escalations" value={s.open_escalations.length} numericValue={s.open_escalations.length} tone={s.open_escalations.length ? "alert" : "ok"} hint="Click to respond" icon={<ShieldAlert className="w-4 h-4" />} to="/escalations" />
-        <KpiCard label="High-risk band" value={highBand?.count ?? 0} numericValue={highBand?.count ?? 0} tone={highBand?.count ? "alert" : undefined} hint={highBand?.avg_times_baseline ? `${highBand.avg_times_baseline.toFixed(1)}× avg baseline` : "Scored"} icon={<AlertTriangle className="w-4 h-4" />} />
         <KpiCard label="Discharge held" value={num(k?.held)} numericValue={k?.held} hint="Needs reassessment" to="/doctor/queue?status=HELD" />
-        <KpiCard label="Plans modified" value={s.modified_plans_count} numericValue={s.modified_plans_count} hint={`${s.override_reasons.length} override types`} tone="ok" icon={<CheckCircle2 className="w-4 h-4" />} />
       </div>
 
       {/* Pending clinician reviews with SLA rings & Open escalations with countdown */}

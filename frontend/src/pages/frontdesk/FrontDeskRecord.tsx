@@ -16,19 +16,16 @@ const DOCTOR_STATUS: Record<string, string> = {
 /** Front Desk view: registration, contact, stay, routing and reports. No risk or plan. */
 export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload: () => void }) {
   const toast = useToast();
-  const [stay, setStay] = useState({ ward: d.ward ?? "", bed_number: d.bed_number ?? "", discharge_disposition: d.discharge_disposition ?? "",
+  const [stay, setStay] = useState({ discharge_disposition: d.discharge_disposition ?? "",
                                      phone_e164: d.demographics.phone ?? "", preferred_language: d.demographics.preferred_language });
   const [route, setRoute] = useState({ doctor: d.attending_id ? String(d.attending_id) : "", coordinator: d.coordinator_id ? String(d.coordinator_id) : "" });
   const [doctors, setDoctors] = useState<StaffOption[]>([]);
   const [coords, setCoords] = useState<StaffOption[]>([]);
-  const [beds, setBeds] = useState<{ automatic: boolean; free_count: number; free: { ward: string; bed: string }[] } | null>(null);
 
   useEffect(() => {
     const q = `department_id=${d.department.id}`;
     api<StaffOption[]>(`/api/staff?role=clinician&${q}`).then(setDoctors).catch(() => {});
     api<StaffOption[]>(`/api/staff?role=coordinator&${q}`).then(setCoords).catch(() => {});
-    // vacant beds, counting this patient's own bed as available to keep
-    api<typeof beds>(`/api/departments/${d.department.id}/beds?exclude_encounter_id=${d.id}`).then(setBeds).catch(() => {});
   }, [d.department.id, d.id]);
 
   async function saveStay() {
@@ -78,22 +75,12 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
             : <p className="muted">Discharged {dateTime(d.discharged_at)}.</p>}
         </Section>
         <Section title="Stay and contact">
+          <div className="notice" style={{ marginBottom: 12 }}>
+            <strong>Assigned ward &amp; bed:</strong>{" "}
+            {[d.ward, d.bed_number && `Bed ${d.bed_number}`].filter(Boolean).join(" · ") || `${d.department.name} (auto-assigned)`}
+            <div className="text-xs opacity-80 mt-0.5">Allocated automatically from department occupancy.</div>
+          </div>
           <div className="grid-2" style={{ gap: 12 }}>
-            {beds?.automatic && admitted ? (
-              <Field label="Ward and bed (vacant beds only)" hint={`${beds.free_count} beds free besides this one`}>
-                <select value={stay.bed_number} onChange={(e) => {
-                  const b = beds.free.find((x) => x.bed === e.target.value);
-                  setStay({ ...stay, bed_number: e.target.value, ward: b?.ward ?? stay.ward });
-                }}>
-                  {beds.free.map((b) => <option key={b.bed} value={b.bed}>{b.ward} · Bed {b.bed}{b.bed === d.bed_number ? " (current)" : ""}</option>)}
-                </select>
-              </Field>
-            ) : (
-              <>
-                <Field label="Ward"><input value={stay.ward} disabled={!admitted} onChange={(e) => setStay({ ...stay, ward: e.target.value })} /></Field>
-                <Field label="Bed number"><input value={stay.bed_number} disabled={!admitted} onChange={(e) => setStay({ ...stay, bed_number: e.target.value })} /></Field>
-              </>
-            )}
             <Field label="Phone"><input type="tel" value={stay.phone_e164} onChange={(e) => setStay({ ...stay, phone_e164: e.target.value })} /></Field>
             <Field label="Preferred language">
               <select value={stay.preferred_language} onChange={(e) => setStay({ ...stay, preferred_language: e.target.value })}>
