@@ -3,10 +3,12 @@ import { ApiError } from "../api";
 import { useAuth } from "../auth";
 
 const DEMO_ACCOUNTS = [
-  ["Clinician", "dr.rao@careguard.demo"],
-  ["Coordinator", "coord.anita@careguard.demo"],
-  ["Leader", "leader@careguard.demo"],
-  ["Admin", "admin@careguard.demo"],
+  ["Clinician (all departments)", "dr.rao@careguard.demo"],
+  ["Clinician · Cardiology", "dr.ravi@careguard.demo"],
+  ["Coordinator (all)", "coord.anita@careguard.demo"],
+  ["Coordinator · Cardiology", "suresh@careguard.demo"],
+  ["Leadership", "leader@careguard.demo"],
+  ["Administrator", "admin@careguard.demo"],
 ] as const;
 
 export function LoginPage({ demoMode }: { demoMode: boolean }) {

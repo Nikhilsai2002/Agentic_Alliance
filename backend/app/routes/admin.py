@@ -1,0 +1,361 @@
+"""Administrator: overview, departments, users, CSV import (F02), readable audit history."""
+import csv
+import io
+import re
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import (
+    AuditLog,
+    Department,
+    Encounter,
+    EncounterStatus,
+    Intervention,
+    Outcome,
+    OutcomeStatus,
+    Patient,
+    Role,
+    User,
+)
+from app.routes.auth import user_out
+from app.security import STAFF, hash_password, require_role
+from app.services import audit_chain, present, scoring, workflow
+
+router = APIRouter(tags=["admin"])
+ADMIN = require_role(Role.ADMIN)
+
+
+# ------------------------------------------------------------------ overview
+@router.get("/api/admin/overview")
+def overview(db: Session = Depends(get_db), _: User = Depends(ADMIN)):
+    def count(stmt):
+        return db.scalar(select(func.count()).select_from(stmt.subquery()))
+
+    depts = []
+    for d in db.scalars(select(Department).order_by(Department.name)):
+        encs = select(Encounter).where(Encounter.department_id == d.id)
+        depts.append({
+            "id": d.id, "name": d.name, "is_active": d.is_active,
+            "patients": db.scalar(select(func.count(func.distinct(Encounter.patient_id)))
+                                  .where(Encounter.department_id == d.id)),
+            "admitted": count(encs.where(Encounter.status == EncounterStatus.ADMITTED)),
+            "discharged": count(encs.where(Encounter.status == EncounterStatus.DISCHARGED)),
+        })
+    outcomes = dict(db.execute(select(Outcome.status, func.count()).group_by(Outcome.status)).all())
+    ivs = list(db.scalars(select(Intervention)))
+    by_status: dict[str, int] = {}
+    for iv in ivs:
+        s = workflow.display_status(iv)
+        by_status[s] = by_status.get(s, 0) + 1
+    return {
+        "total_patients": count(select(Patient)),
+        "current_admissions": count(select(Encounter).where(
+            Encounter.status == EncounterStatus.ADMITTED)),
+        "discharges": count(select(Encounter).where(
+            Encounter.status == EncounterStatus.DISCHARGED)),
+        "departments": depts,
+        "readmissions": {
+            "verified_readmitted": outcomes.get(OutcomeStatus.READMITTED_30D, 0),
+            "verified_not_readmitted": outcomes.get(OutcomeStatus.NOT_READMITTED_30D, 0),
+            "unknown": outcomes.get(OutcomeStatus.UNKNOWN, 0),
+            "note": "Verified outcomes only; predictions are never counted as readmissions.",
+        },
+        "interventions": {"total": len(ivs), "by_status": by_status},
+        "users": {"total": count(select(User)),
+                  "active": count(select(User).where(User.is_active.is_(True)))},
+    }
+
+
+# ------------------------------------------------------------------ departments
+class DepartmentIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    description: str | None = Field(None, max_length=300)
+    is_active: bool = True
+
+
+@router.get("/api/departments")
+def list_departments(db: Session = Depends(get_db), _: User = Depends(require_role(*STAFF))):
+    out = []
+    for d in db.scalars(select(Department).order_by(Department.name)):
+        out.append({
+            "id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active,
+            "patients": db.scalar(select(func.count(func.distinct(Encounter.patient_id)))
+                                  .where(Encounter.department_id == d.id)),
+            "staff": db.scalar(select(func.count(User.id)).where(User.department_id == d.id)),
+        })
+    return out
+
+
+@router.post("/api/departments", status_code=201)
+def create_department(body: DepartmentIn, db: Session = Depends(get_db),
+                      user: User = Depends(ADMIN)):
+    if db.scalar(select(Department).where(func.lower(Department.name) == body.name.lower())):
+        raise HTTPException(409, {"code": "duplicate", "message": "Department already exists"})
+    d = Department(name=body.name.strip(), description=body.description, is_active=body.is_active)
+    db.add(d)
+    db.flush()
+    audit_chain.record(db, user, "department.create", "department", d.id, body.model_dump())
+    db.commit()
+    return {"id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active}
+
+
+@router.put("/api/departments/{dept_id}")
+def update_department(dept_id: int, body: DepartmentIn, db: Session = Depends(get_db),
+                      user: User = Depends(ADMIN)):
+    d = db.get(Department, dept_id)
+    if not d:
+        raise HTTPException(404, {"code": "not_found", "message": "Department not found"})
+    clash = db.scalar(select(Department).where(func.lower(Department.name) == body.name.lower(),
+                                               Department.id != dept_id))
+    if clash:
+        raise HTTPException(409, {"code": "duplicate", "message": "Department name in use"})
+    before = {"name": d.name, "description": d.description, "is_active": d.is_active}
+    d.name, d.description, d.is_active = body.name.strip(), body.description, body.is_active
+    audit_chain.record(db, user, "department.update", "department", d.id,
+                       {"before": before, "after": body.model_dump()})
+    db.commit()
+    return {"id": d.id, "name": d.name, "description": d.description, "is_active": d.is_active}
+
+
+# ------------------------------------------------------------------ users
+class UserCreate(BaseModel):
+    email: str = Field(min_length=5, max_length=200)
+    full_name: str = Field(min_length=2, max_length=120)
+    role: Role
+    department_id: int | None = None
+    is_senior: bool = False
+    password: str = Field(min_length=10, max_length=128)
+
+
+class UserUpdate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    role: Role
+    department_id: int | None = None
+    is_senior: bool = False
+    is_active: bool = True
+    password: str | None = Field(None, min_length=10, max_length=128)
+
+
+def _check_dept(db: Session, dept_id: int | None):
+    if dept_id is not None and not db.get(Department, dept_id):
+        raise HTTPException(422, {"code": "bad_department", "message": "Unknown department"})
+
+
+def _user_row(u: User) -> dict:
+    return {**user_out(u), "is_active": u.is_active,
+            "department": u.department.name if u.department else "All departments"}
+
+
+@router.get("/api/users")
+def list_users(role: Role | None = None, db: Session = Depends(get_db),
+               _: User = Depends(require_role(Role.ADMIN, Role.COORDINATOR, Role.CLINICIAN))):
+    q = select(User).order_by(User.role, User.full_name)
+    if role:
+        q = q.where(User.role == role)
+    return [_user_row(u) for u in db.scalars(q)]
+
+
+@router.post("/api/users", status_code=201)
+def create_user(body: UserCreate, db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
+    email = body.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, {"code": "bad_email", "message": "Enter a valid email"})
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(409, {"code": "duplicate", "message": "Email already registered"})
+    _check_dept(db, body.department_id)
+    u = User(email=email, full_name=body.full_name.strip(), role=body.role,
+             department_id=body.department_id, is_senior=body.is_senior,
+             password_hash=hash_password(body.password))
+    db.add(u)
+    db.flush()
+    audit_chain.record(db, admin, "user.create", "user", u.id,
+                       {"email": email, "role": body.role.value,
+                        "department_id": body.department_id})
+    db.commit()
+    return _user_row(u)
+
+
+@router.put("/api/users/{user_id}")
+def update_user(user_id: int, body: UserUpdate, db: Session = Depends(get_db),
+                admin: User = Depends(ADMIN)):
+    u = db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, {"code": "not_found", "message": "User not found"})
+    if u.id == admin.id and (not body.is_active or body.role != Role.ADMIN):
+        raise HTTPException(422, {"code": "self_lockout",
+                                  "message": "You cannot deactivate or demote your own account"})
+    _check_dept(db, body.department_id)
+    before = {"full_name": u.full_name, "role": u.role.value, "department_id": u.department_id,
+              "is_active": u.is_active, "is_senior": u.is_senior}
+    u.full_name, u.role, u.department_id = body.full_name.strip(), body.role, body.department_id
+    u.is_senior, u.is_active = body.is_senior, body.is_active
+    if body.password:
+        u.password_hash = hash_password(body.password)
+    after = {**body.model_dump(exclude={"password"}), "role": body.role.value,
+             "password_changed": bool(body.password)}
+    audit_chain.record(db, admin, "user.update", "user", u.id, {"before": before, "after": after})
+    db.commit()
+    return _user_row(u)
+
+
+# ------------------------------------------------------------------ CSV import (F02)
+REQUIRED = ["mrn", "full_name", "department", "age", "gender", "admission_type_id",
+            "admission_source_id", "time_in_hospital", "num_lab_procedures", "num_procedures",
+            "num_medications", "number_outpatient", "number_emergency", "number_inpatient",
+            "diag_1", "number_diagnoses"]
+OPTIONAL = ["preferred_language", "diag_2", "diag_3", "max_glu_serum", "A1Cresult", "change",
+            "diabetesMed", "insulin", "is_synthetic"]
+INT_COLS = ["admission_type_id", "admission_source_id", "time_in_hospital",
+            "num_lab_procedures", "num_procedures", "num_medications", "number_outpatient",
+            "number_emergency", "number_inpatient", "number_diagnoses"]
+TEMPLATE_ROW = {
+    "mrn": "P2001", "full_name": "Sample Patient (synthetic)", "department": "Cardiology",
+    "age": "[60-70)", "gender": "Female", "admission_type_id": "1", "admission_source_id": "7",
+    "time_in_hospital": "5", "num_lab_procedures": "44", "num_procedures": "1",
+    "num_medications": "16", "number_outpatient": "0", "number_emergency": "0",
+    "number_inpatient": "1", "diag_1": "428", "number_diagnoses": "8",
+    "preferred_language": "en", "diag_2": "250.02", "diag_3": "401", "max_glu_serum": "",
+    "A1Cresult": ">7", "change": "Ch", "diabetesMed": "Yes", "insulin": "Steady",
+    "is_synthetic": "true",
+}
+AGE_RE = re.compile(r"^\[\d{1,2}0-\d{2,3}\)$")
+
+
+@router.get("/api/patients/import/template", response_class=PlainTextResponse)
+def import_template(_: User = Depends(ADMIN)):
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=REQUIRED + OPTIONAL)
+    w.writeheader()
+    w.writerow(TEMPLATE_ROW)
+    return PlainTextResponse(buf.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": "attachment; filename=careguard_import_template.csv"})
+
+
+def _validate(row: dict, depts: dict, seen: set, db: Session) -> tuple[dict | None, list[str]]:
+    errs = [f"missing {c}" for c in REQUIRED if not (row.get(c) or "").strip()]
+    if errs:
+        return None, errs
+    clean = {k: (v or "").strip() for k, v in row.items() if k}
+    for c in INT_COLS:
+        try:
+            clean[c] = int(clean[c])
+            if clean[c] < 0:
+                errs.append(f"{c} must be ≥ 0")
+        except ValueError:
+            errs.append(f"{c} must be a whole number")
+    if not AGE_RE.match(clean["age"]):
+        errs.append("age must look like [70-80)")
+    if clean["gender"] not in ("Male", "Female"):
+        errs.append("gender must be Male or Female")
+    dept = depts.get(clean["department"].lower())
+    if not dept:
+        errs.append(f"unknown department '{clean['department']}'")
+    elif not dept.is_active:
+        errs.append(f"department '{dept.name}' is inactive")
+    mrn = clean["mrn"]
+    if mrn in seen:
+        errs.append("duplicate mrn in file")
+    elif db.scalar(select(Patient).where(Patient.mrn == mrn)):
+        errs.append("mrn already exists")
+    seen.add(mrn)
+    clean["_dept"] = dept
+    return (None if errs else clean), errs
+
+
+@router.post("/api/patients/import")
+async def import_csv(file: UploadFile = File(...), score: bool = Query(True),
+                     db: Session = Depends(get_db), admin: User = Depends(ADMIN)):
+    raw = await file.read()
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, {"code": "too_large", "message": "File larger than 2 MB"})
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            422, {"code": "bad_encoding", "message": "File must be UTF-8 CSV"}) from None
+    reader = csv.DictReader(io.StringIO(text))
+    missing_cols = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
+    if missing_cols:
+        raise HTTPException(422, {"code": "missing_columns",
+                                  "message": "Missing columns: " + ", ".join(missing_cols)})
+    depts = {d.name.lower(): d for d in db.scalars(select(Department))}
+    seen: set[str] = set()
+    accepted, rejected, created = 0, [], []
+    for i, row in enumerate(reader, start=2):  # row 1 is the header
+        clean, errs = _validate(row, depts, seen, db)
+        if errs:
+            rejected.append({"row": i, "mrn": (row.get("mrn") or "").strip(), "reasons": errs})
+            continue
+        synthetic = clean.get("is_synthetic", "true").lower() not in ("false", "0", "no")
+        p = Patient(mrn=clean["mrn"], full_name=clean["full_name"], sex=clean["gender"],
+                    age_band=clean["age"],
+                    preferred_language=clean.get("preferred_language") or "en",
+                    is_synthetic=synthetic)
+        db.add(p)
+        db.flush()
+        enc = Encounter(patient_id=p.id, department_id=clean["_dept"].id, is_synthetic=synthetic,
+                        **{c: (clean.get(c) or None) for c in
+                           ["age", "gender", "diag_1", "diag_2", "diag_3", "max_glu_serum",
+                            "A1Cresult", "change", "diabetesMed", "insulin"]},
+                        **{c: clean[c] for c in INT_COLS})
+        db.add(enc)
+        db.flush()
+        enc.encounter_code = f"ENC-{enc.id:05d}"
+        if score:
+            scoring.score_encounter(db, enc)
+        accepted += 1
+        created.append(enc.id)
+    audit_chain.record(db, admin, "patients.import", "import", None, {
+        "filename": file.filename, "accepted": accepted, "rejected": len(rejected)})
+    db.commit()
+    return {"accepted": accepted, "rejected_count": len(rejected), "rejected": rejected,
+            "created_encounter_ids": created, "scored": score}
+
+
+# ------------------------------------------------------------------ audit history
+ACTIVITY = {
+    "auth.login": "Signed in", "prediction.score": "Scored readmission risk",
+    "prediction.score_batch": "Scored encounters in bulk",
+    "settings.bands.update": "Changed risk band thresholds",
+    "plan.generate": "Generated intervention plan", "plan.approve": "Approved care plan",
+    "plan.reject": "Rejected care plan", "plan.modify": "Modified and approved care plan",
+    "plan.activate": "Activated post-discharge activities",
+    "encounter.readiness": "Changed discharge readiness",
+    "encounter.discharge": "Discharged patient",
+    "readiness_item.update": "Updated discharge checklist",
+    "intervention.status": "Updated activity status", "intervention.assign": "Assigned activity",
+    "followup.record": "Recorded follow-up call", "escalation.raise": "Raised clinical escalation",
+    "escalation.acknowledge": "Acknowledged escalation",
+    "escalation.resolve": "Resolved escalation", "outcome.record": "Recorded verified outcome",
+    "department.create": "Added department", "department.update": "Edited department",
+    "user.create": "Added user", "user.update": "Edited user",
+    "patients.import": "Imported patients from CSV", "demo.seed": "Loaded demo data",
+}
+
+
+@router.get("/api/audit-history")
+def audit_history(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+                  action: str | None = None, user_id: int | None = None,
+                  db: Session = Depends(get_db), _: User = Depends(ADMIN)):
+    q = select(AuditLog)
+    if action:
+        q = q.where(AuditLog.action == action)
+    if user_id:
+        q = q.where(AuditLog.actor_id == user_id)
+    total = db.scalar(select(func.count()).select_from(q.subquery()))
+    rows = db.scalars(q.order_by(AuditLog.id.desc()).offset((page - 1) * page_size)
+                      .limit(page_size))
+    names = {u.id: u.full_name for u in db.scalars(select(User))}
+    items = [{
+        "id": r.id, "at": present.iso(r.at), "user": names.get(r.actor_id, "System"),
+        "role": r.actor_role, "action": r.action,
+        "activity": ACTIVITY.get(r.action, r.action), "entity": r.entity,
+        "entity_id": r.entity_id, "details": r.data_json, "hash": r.hash[:12],
+    } for r in rows]
+    return {"page": page, "page_size": page_size, "total": total, "items": items,
+            "actions": sorted(ACTIVITY)}

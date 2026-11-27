@@ -65,10 +65,23 @@ class Role(enum.StrEnum):
 
 
 class Readiness(enum.StrEnum):
-    NOT_ASSESSED = "NOT_ASSESSED"
+    NOT_ASSESSED = "NOT_ASSESSED"  # shown as "Pending assessment"
     FIT_FOR_DISCHARGE = "FIT_FOR_DISCHARGE"
-    FIT_WITH_CONDITIONS = "FIT_WITH_CONDITIONS"
+    DISCHARGE_POSTPONED = "DISCHARGE_POSTPONED"
     NOT_FIT_FOR_DISCHARGE = "NOT_FIT_FOR_DISCHARGE"
+
+
+class InterventionStatus(enum.StrEnum):
+    RECOMMENDED = "RECOMMENDED"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    APPROVED = "APPROVED"
+    ASSIGNED = "ASSIGNED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+    REJECTED = "REJECTED"
+    ESCALATED = "ESCALATED"
+    # "Overdue" is derived (due_at passed, not terminal); never stored as completed.
 
 
 class EncounterStatus(enum.StrEnum):
@@ -133,6 +146,8 @@ class Department(Base):
     __tablename__ = "departments"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), unique=True)
+    description: Mapped[str | None] = mapped_column(String(300))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class User(Base):
@@ -170,6 +185,8 @@ class Encounter(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
+    encounter_code: Mapped[str | None] = mapped_column(String(20), unique=True)  # ENC1024
+    attending_clinician_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     source_encounter_ref: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[EncounterStatus] = mapped_column(
         _enum(EncounterStatus), default=EncounterStatus.ADMITTED)
@@ -224,14 +241,42 @@ class RiskPrediction(Base):
 
 
 class CarePlan(Base):
+    """PRD `intervention_plans`."""
+
     __tablename__ = "care_plans"
     id: Mapped[int] = mapped_column(primary_key=True)
     encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    prediction_id: Mapped[int | None] = mapped_column(ForeignKey("risk_predictions.id"))
     version: Mapped[int] = mapped_column(Integer, default=1)
-    actions_json: Mapped[list] = mapped_column(JSON)  # [{key, text, source:{driver|rule}}]
+    actions_json: Mapped[list] = mapped_column(JSON)  # snapshot of actions at this version
     status: Mapped[ReviewStatus] = mapped_column(_enum(ReviewStatus), default=ReviewStatus.PENDING)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    clinician_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    clinician_comments: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class Intervention(Base):
+    """PRD `interventions`: one care activity in a plan."""
+
+    __tablename__ = "interventions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("care_plans.id"), index=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    intervention_type: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(String(300))
+    rationale: Mapped[str | None] = mapped_column(String(300))  # driver / rule that produced it
+    due_offset_days: Mapped[int] = mapped_column(Integer, default=2)  # days after discharge
+    assigned_coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    due_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime, index=True)
+    status: Mapped[InterventionStatus] = mapped_column(
+        _enum(InterventionStatus), default=InterventionStatus.AWAITING_APPROVAL, index=True)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    coordinator_comments: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    updated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
 
 
 class ClinicalReview(Base):
@@ -253,6 +298,15 @@ class FollowUpRecord(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    intervention_id: Mapped[int | None] = mapped_column(ForeignKey("interventions.id"))
+    call_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    attempt_number: Mapped[int] = mapped_column(Integer, default=1)
+    contact_successful: Mapped[bool] = mapped_column(Boolean, default=False)
+    patient_feedback: Mapped[str | None] = mapped_column(Text)
+    symptoms: Mapped[list | None] = mapped_column(JSON)
+    next_action: Mapped[str | None] = mapped_column(String(200))
+    next_follow_up_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    escalation_id: Mapped[int | None] = mapped_column(ForeignKey("escalations.id"))
     outcome: Mapped[str] = mapped_column(String(40))
     fields_json: Mapped[dict | None] = mapped_column(JSON)
     note: Mapped[str | None] = mapped_column(Text)
@@ -382,6 +436,9 @@ class Escalation(Base):
     encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
     source: Mapped[str] = mapped_column(String(30))  # checkin | coordinator | system
     source_ref: Mapped[str | None] = mapped_column(String(40))
+    reported_concern: Mapped[str | None] = mapped_column(Text)  # original report, never edited
+    raised_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
     severity: Mapped[TriageColour] = mapped_column(_enum(TriageColour))
     status: Mapped[EscalationStatus] = mapped_column(
         _enum(EscalationStatus), default=EscalationStatus.OPEN, index=True)

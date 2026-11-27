@@ -1,18 +1,58 @@
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { ServerGate } from "./components/ServerGate";
+import { useState } from "react";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import type { Health } from "./api";
+import { useApi } from "./api";
 import { AuthProvider, useAuth, type Role } from "./auth";
+import { ServerGate } from "./components/ServerGate";
+import { ToastProvider } from "./components/ui";
+import { AdminDashboard } from "./pages/admin/AdminDashboard";
+import { AuditHistoryPage } from "./pages/admin/AuditHistory";
+import { DepartmentsPage } from "./pages/admin/Departments";
+import { UsersPage } from "./pages/admin/Users";
+import { ClinicianDashboard } from "./pages/clinician/ClinicianDashboard";
+import { PatientRecord } from "./pages/clinician/PatientRecord";
+import { ReviewQueue } from "./pages/clinician/ReviewQueue";
+import { CarePlanPage } from "./pages/coordinator/CarePlan";
+import { CoordinatorDashboard } from "./pages/coordinator/CoordinatorDashboard";
+import { WorklistPage } from "./pages/coordinator/Worklist";
+import { EscalationsPage } from "./pages/Escalations";
+import { LeadershipOverview } from "./pages/leader/LeadershipOverview";
+import { ModelPerformance } from "./pages/leader/ModelPerformance";
 import { LoginPage } from "./pages/Login";
+import { PatientsPage } from "./pages/Patients";
 import { ThresholdTunerPage } from "./pages/ThresholdTuner";
+
+interface NavItem { to: string; label: string }
+const NAV: Record<Role, { home: string; groups: { title: string; items: NavItem[] }[] }> = {
+  admin: { home: "/admin", groups: [
+    { title: "Administration", items: [
+      { to: "/admin", label: "Dashboard" }, { to: "/admin/departments", label: "Departments" },
+      { to: "/admin/users", label: "Users and roles" }, { to: "/patients", label: "Patients and import" },
+      { to: "/admin/audit", label: "Audit history" }] },
+    { title: "System", items: [{ to: "/status", label: "System status" }] },
+  ] },
+  clinician: { home: "/clinician", groups: [
+    { title: "Clinical", items: [
+      { to: "/clinician", label: "Dashboard" }, { to: "/reviews", label: "Review queue" },
+      { to: "/patients", label: "Patients" }, { to: "/escalations", label: "Escalations" }] },
+  ] },
+  coordinator: { home: "/coordinator", groups: [
+    { title: "Care coordination", items: [
+      { to: "/coordinator", label: "Dashboard" }, { to: "/worklist", label: "Worklist" },
+      { to: "/escalations", label: "Escalations" }, { to: "/patients", label: "Patients" }] },
+  ] },
+  leader: { home: "/leadership", groups: [
+    { title: "Performance", items: [
+      { to: "/leadership", label: "Overview" }, { to: "/model", label: "Model performance" },
+      { to: "/tuner", label: "Threshold tuner" }] },
+  ] },
+};
+
+const ROLE_LABEL: Record<Role, string> = { admin: "Administrator", clinician: "Clinician", coordinator: "Care coordinator", leader: "Hospital leadership" };
 
 function SimulatedTimeBanner({ health }: { health: Health }) {
   if (!health.clock_offset_seconds) return null;
-  const hours = (health.clock_offset_seconds / 3600).toFixed(1);
-  return (
-    <div className="banner-simtime" role="status">
-      SIMULATED TIME: clock is {hours} h ahead of real time
-    </div>
-  );
+  return <div className="banner-simtime" role="status">SIMULATED TIME: clock is {(health.clock_offset_seconds / 3600).toFixed(1)} h ahead of real time</div>;
 }
 
 function StatusPage({ health }: { health: Health }) {
@@ -28,54 +68,85 @@ function StatusPage({ health }: { health: Health }) {
         <dt>Database</dt><dd>{health.database.status} ({health.database.dialect})</dd>
         <dt>Memory (RSS)</dt><dd>{health.memory_rss_mb} MB</dd>
         <dt>Last tick</dt><dd>{health.last_tick_at ?? "never"}</dd>
-        <dt>Server time</dt>
-        <dd>{new Date(health.now).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</dd>
+        <dt>Server time</dt><dd>{new Date(health.now).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</dd>
       </dl>
     </section>
   );
 }
 
-const NAV: { to: string; label: string; roles: Role[] }[] = [
-  { to: "/tuner", label: "Threshold tuner", roles: ["leader", "admin", "coordinator"] },
-  { to: "/status", label: "System status", roles: ["admin", "clinician", "coordinator", "leader"] },
-];
+function Guard({ roles, children }: { roles: Role[]; children: React.ReactElement }) {
+  const { user } = useAuth();
+  if (!user || !roles.includes(user.role)) {
+    return <div className="empty"><strong>Not available for your role.</strong><span className="muted">Use the menu to find your pages.</span></div>;
+  }
+  return children;
+}
+
+function NotificationsBell() {
+  const { data } = useApi<{ unread: number }>("/api/notifications");
+  if (!data?.unread) return null;
+  return <NavLink to="/escalations" className="badge band-high" title="Unread notifications">{data.unread} new</NavLink>;
+}
 
 function Shell({ health }: { health: Health }) {
   const { user, loading, logout } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const loc = useLocation();
   if (loading) return null;
-  const links = user ? NAV.filter((n) => n.roles.includes(user.role)) : [];
-  const home = links[0]?.to ?? "/status";
+  const nav = user ? NAV[user.role] : null;
+  const all: Role[] = ["admin", "clinician", "coordinator", "leader"];
 
   return (
     <>
       <SimulatedTimeBanner health={health} />
       <header className="topbar">
+        {user && <button className="btn ghost menu-toggle" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰ Menu</button>}
         <NavLink to="/" className="brand">CareGuard AI</NavLink>
         {health.demo_mode && <span className="badge-synthetic">Demo · synthetic data</span>}
         {user && (
           <>
-            <nav className="nav" aria-label="Main">
-              {links.map((l) => (
-                <NavLink key={l.to} to={l.to}>{l.label}</NavLink>
-              ))}
-            </nav>
-            <span className="who">{user.full_name} · {user.role}</span>
-            <button className="btn" onClick={logout}>Sign out</button>
+            {(user.role === "clinician" || user.role === "admin") && <NotificationsBell />}
+            <span className="who">{user.full_name}<small>{ROLE_LABEL[user.role]}</small></span>
+            <button className="btn small" onClick={logout}>Sign out</button>
           </>
         )}
       </header>
-      <main className="main">
-        {!user ? (
-          <LoginPage demoMode={health.demo_mode} />
-        ) : (
-          <Routes>
-            <Route path="/" element={<Navigate to={home} replace />} />
-            <Route path="/tuner" element={<ThresholdTunerPage />} />
-            <Route path="/status" element={<StatusPage health={health} />} />
-            <Route path="*" element={<p>Page not found.</p>} />
-          </Routes>
-        )}
-      </main>
+      {!user ? (
+        <main className="main" style={{ margin: "0 auto" }}><LoginPage demoMode={health.demo_mode} /></main>
+      ) : (
+        <div className="layout">
+          <nav className={`sidebar ${menuOpen ? "open" : ""}`} aria-label="Main" onClick={() => setMenuOpen(false)}>
+            {nav!.groups.map((g) => (
+              <div key={g.title}>
+                <h3>{g.title}</h3>
+                {g.items.map((i) => <NavLink key={i.to} to={i.to} end>{i.label}</NavLink>)}
+              </div>
+            ))}
+          </nav>
+          <main className="main" key={loc.pathname}>
+            <Routes>
+              <Route path="/" element={<Navigate to={nav!.home} replace />} />
+              <Route path="/admin" element={<Guard roles={["admin"]}><AdminDashboard /></Guard>} />
+              <Route path="/admin/departments" element={<Guard roles={["admin"]}><DepartmentsPage /></Guard>} />
+              <Route path="/admin/users" element={<Guard roles={["admin"]}><UsersPage /></Guard>} />
+              <Route path="/admin/audit" element={<Guard roles={["admin"]}><AuditHistoryPage /></Guard>} />
+              <Route path="/clinician" element={<Guard roles={["clinician", "admin"]}><ClinicianDashboard /></Guard>} />
+              <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
+              <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator"]}><PatientsPage /></Guard>} />
+              <Route path="/patients/:id" element={<Guard roles={all}><PatientRecord /></Guard>} />
+              <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator"]}><EscalationsPage /></Guard>} />
+              <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
+              <Route path="/worklist" element={<Guard roles={["coordinator", "admin", "clinician"]}><WorklistPage /></Guard>} />
+              <Route path="/care/:id" element={<Guard roles={["coordinator", "admin", "clinician"]}><CarePlanPage /></Guard>} />
+              <Route path="/leadership" element={<Guard roles={["leader", "admin"]}><LeadershipOverview /></Guard>} />
+              <Route path="/model" element={<Guard roles={["leader", "admin", "clinician", "coordinator"]}><ModelPerformance /></Guard>} />
+              <Route path="/tuner" element={<Guard roles={["leader", "admin", "coordinator"]}><ThresholdTunerPage /></Guard>} />
+              <Route path="/status" element={<StatusPage health={health} />} />
+              <Route path="*" element={<div className="empty"><strong>Page not found.</strong></div>} />
+            </Routes>
+          </main>
+        </div>
+      )}
     </>
   );
 }
@@ -83,18 +154,18 @@ function Shell({ health }: { health: Health }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="app-shell">
-        <ServerGate>
-          {(health) => (
-            <AuthProvider>
-              <Shell health={health} />
-            </AuthProvider>
-          )}
-        </ServerGate>
-        <footer className="footer">
-          Decision support prototype. Not a medical device. Clinicians decide.
-        </footer>
-      </div>
+      <ToastProvider>
+        <div className="app-shell">
+          <ServerGate>
+            {(health) => (
+              <AuthProvider>
+                <Shell health={health} />
+              </AuthProvider>
+            )}
+          </ServerGate>
+          <footer className="footer">Decision support prototype. Not a medical device. Clinicians decide.</footer>
+        </div>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

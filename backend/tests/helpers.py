@@ -26,10 +26,11 @@ def pool_row(i: int = 0) -> dict:
     return {k: _clean(v) for k, v in row.items()}
 
 
-def make_encounter(db, i: int = 0, **overrides) -> Encounter:
+def make_encounter(db, i: int = 0, department: str | None = None, **overrides) -> Encounter:
     _counter["n"] += 1
     row = pool_row(i)
-    dept = db.query(Department).first()
+    dept = (db.query(Department).filter_by(name=department).one() if department
+            else db.query(Department).filter_by(name="General Medicine").one())
     p = Patient(mrn=f"T{_counter['n']:05d}-{i}", full_name="Test Patient (synthetic)")
     db.add(p)
     db.flush()

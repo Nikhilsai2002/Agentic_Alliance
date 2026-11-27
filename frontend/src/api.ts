@@ -1,4 +1,6 @@
 /** API client. Only VITE_API_BASE_URL is public config; never put secrets in VITE_ vars. */
+import { useCallback, useEffect, useState } from "react";
+
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
 export class ApiError extends Error {
@@ -8,26 +10,69 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isForm = init.body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
     ...init,
+    headers: { ...(isForm ? {} : { "Content-Type": "application/json" }), ...(init.headers ?? {}) },
   });
   if (!res.ok) {
     let code = "http_error";
-    let message = res.statusText;
+    let message = res.statusText || "Request failed";
     let requestId: string | undefined;
     try {
       const body = await res.json();
       code = body.error?.code ?? code;
       message = body.error?.message ?? message;
       requestId = body.error?.request_id;
+      const details = body.error?.details as { loc: string[]; msg: string }[] | undefined;
+      if (details?.length) message = details.map((d) => `${d.loc.slice(1).join(".")}: ${d.msg}`).join("; ");
     } catch {
       /* non-JSON body */
     }
     throw new ApiError(res.status, code, message, requestId);
   }
-  return (await res.json()) as T;
+  const type = res.headers.get("content-type") ?? "";
+  return (type.includes("json") ? await res.json() : await res.text()) as T;
+}
+
+export const post = <T,>(path: string, body?: unknown) =>
+  api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+export const put = <T,>(path: string, body: unknown) =>
+  api<T>(path, { method: "PUT", body: JSON.stringify(body) });
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  return "Could not reach the server. Check your connection and try again.";
+}
+
+/** Load data for a page; `reload()` refetches after an action. */
+export function useApi<T>(path: string | null) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [n, setN] = useState(0);
+
+  useEffect(() => {
+    if (!path) return;
+    let cancelled = false;
+    setLoading(true);
+    api<T>(path)
+      .then((d) => {
+        if (!cancelled) {
+          setData(d);
+          setError(null);
+        }
+      })
+      .catch((e) => !cancelled && setError(errorText(e)))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [path, n]);
+
+  const reload = useCallback(() => setN((x) => x + 1), []);
+  return { data, error, loading, reload };
 }
 
 export interface Health {

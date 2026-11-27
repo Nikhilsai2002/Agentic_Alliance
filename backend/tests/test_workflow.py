@@ -1,0 +1,237 @@
+"""Clinical workflow acceptance tests (spec §4 F04, §5 U09, §13.1, evaluator scenarios)."""
+import io
+
+import pytest
+from sqlalchemy import select
+
+from app import clock
+from app.ml import paths
+from app.models import Escalation, Intervention, Notification
+from tests.helpers import make_encounter
+
+pytestmark = pytest.mark.skipif(not paths.MODEL_PATH.exists(), reason="model not trained")
+
+
+def _plan(c, enc_id):
+    r = c.post(f"/api/recommendations/{enc_id}/generate")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _tick_all(c, enc_id):
+    for item in c.get(f"/api/readiness/{enc_id}").json():
+        c.put(f"/api/readiness/{enc_id}/{item['item_key']}", json={"status": "DONE"})
+
+
+def _discharged_patient(c, db, i=590):
+    enc = make_encounter(db, i)
+    plan = _plan(c, enc.id)
+    assert c.post(f"/api/clinical-reviews/{plan['id']}/approve", json={}).status_code == 200
+    _tick_all(c, enc.id)
+    assert c.put(f"/api/encounters/{enc.id}/discharge-readiness",
+                 json={"readiness": "FIT_FOR_DISCHARGE"}).status_code == 200
+    assert c.post(f"/api/encounters/{enc.id}/discharge").status_code == 200
+    return enc
+
+
+def test_plan_actions_are_linked_to_band_and_drivers(login, db):
+    c = login("clinician")
+    enc = make_encounter(db, 590)
+    c.post(f"/api/predictions/score/{enc.id}")
+    plan = _plan(c, enc.id)
+    assert plan["status"] == "PENDING"
+    assert plan["interventions"]
+    for iv in plan["interventions"]:
+        assert iv["display_status"] == "AWAITING_APPROVAL"
+        assert "risk band" in iv["rationale"]
+
+
+def test_not_fit_patient_never_gets_coordinator_tasks(login, db):
+    """Evaluator scenario P1025: NOT_FIT -> stays inpatient, no follow-up activated."""
+    c = login("clinician")
+    enc = make_encounter(db, 591)
+    plan = _plan(c, enc.id)
+    c.post(f"/api/clinical-reviews/{plan['id']}/approve", json={})
+    no_reason = c.put(f"/api/encounters/{enc.id}/discharge-readiness",
+                      json={"readiness": "NOT_FIT_FOR_DISCHARGE"})
+    assert no_reason.status_code == 422
+    r = c.put(f"/api/encounters/{enc.id}/discharge-readiness",
+              json={"readiness": "NOT_FIT_FOR_DISCHARGE",
+                    "reason": "Requires continued inpatient observation."})
+    assert r.status_code == 200 and r.json()["status"] == "ADMITTED"
+    assert c.post(f"/api/encounters/{enc.id}/discharge").status_code == 422
+    active = db.scalars(select(Intervention).where(
+        Intervention.encounter_id == enc.id,
+        Intervention.status.in_(["ASSIGNED", "IN_PROGRESS"]))).all()
+    assert active == []
+    rows = login("coordinator").get("/api/worklist").json()["items"]
+    assert enc.id not in {row["id"] for row in rows}
+
+
+def test_fit_with_open_checklist_items_needs_a_reason(login, db):
+    c = login("clinician")
+    enc = make_encounter(db, 12)
+    r = c.put(f"/api/encounters/{enc.id}/discharge-readiness",
+              json={"readiness": "FIT_FOR_DISCHARGE"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "open_checklist_items"
+    ok = c.put(f"/api/encounters/{enc.id}/discharge-readiness",
+               json={"readiness": "FIT_FOR_DISCHARGE", "reason": "Family will arrange transport"})
+    assert ok.status_code == 200
+
+
+def test_score_never_changes_readiness(login, db):
+    c = login("clinician")
+    enc = make_encounter(db, 595)
+    before = c.get(f"/api/encounters/{enc.id}").json()["readiness"]
+    c.post(f"/api/predictions/score/{enc.id}")
+    assert c.get(f"/api/encounters/{enc.id}").json()["readiness"] == before
+
+
+def test_reject_requires_reason_and_coordinator_cannot_review(login, db):
+    c = login("clinician")
+    enc = make_encounter(db, 20)
+    plan = _plan(c, enc.id)
+    assert login("coordinator").post(
+        f"/api/clinical-reviews/{plan['id']}/approve", json={}).status_code == 403
+    bad = c.post(f"/api/clinical-reviews/{plan['id']}/reject", json={"reason_code": ""})
+    assert bad.status_code == 422
+    ok = c.post(f"/api/clinical-reviews/{plan['id']}/reject",
+                json={"reason_code": "already_arranged", "comment": "GP follow-up booked"})
+    assert ok.json()["status"] == "REJECTED"
+    assert all(i["status"] == "REJECTED" for i in ok.json()["interventions"])
+
+
+def test_modify_records_diff_and_activates_on_discharge(login, db):
+    c = login("clinician")
+    enc = make_encounter(db, 580)
+    plan = _plan(c, enc.id)
+    keep = plan["interventions"][0]
+    r = c.put(f"/api/clinical-reviews/{plan['id']}/modify", json={
+        "actions": [{"id": keep["id"], "description": keep["description"] + " (pharmacist)",
+                     "due_offset_days": 1},
+                    {"description": "Dietitian phone consult", "due_offset_days": 4}],
+        "comment": "Adjusted"})
+    assert r.status_code == 200 and r.json()["status"] == "MODIFIED"
+    statuses = sorted(i["status"] for i in r.json()["interventions"])
+    assert statuses.count("APPROVED") == 2
+    audit = login("admin").get("/api/audit-history?action=plan.modify").json()["items"][0]
+    assert audit["details"]["diff"]["added"] and audit["details"]["diff"]["changed"]
+
+
+def test_discharge_activates_assigned_activities_with_due_dates(login, db):
+    c = login("clinician")
+    enc = _discharged_patient(c, db)
+    ivs = db.scalars(select(Intervention).where(Intervention.encounter_id == enc.id)).all()
+    db.expire_all()
+    assigned = [i for i in db.scalars(select(Intervention).where(
+        Intervention.encounter_id == enc.id)) if i.status.value == "ASSIGNED"]
+    assert assigned and len(assigned) == len(ivs)
+    assert all(i.due_at and i.assigned_coordinator_id for i in assigned)
+    rows = login("coordinator").get("/api/worklist").json()["items"]
+    assert enc.id in {row["id"] for row in rows}
+
+
+def test_overdue_is_derived_not_completed(login, db):
+    c = login("clinician")
+    enc = _discharged_patient(c, db, 300)
+    clock.advance(20 * 86400)
+    items = login("coordinator").get(f"/api/interventions?encounter_id={enc.id}").json()["items"]
+    assert items and all(i["display_status"] == "OVERDUE" for i in items)
+    assert all(i["status"] != "COMPLETED" for i in items)
+
+
+def test_follow_up_escalation_and_clinician_resolution(login, db):
+    c = login("clinician")
+    enc = _discharged_patient(c, db, 450)
+    coord = login("coordinator")
+    call = next(i for i in coord.get(f"/api/interventions?encounter_id={enc.id}")
+                .json()["items"] if "call" in i["intervention_type"])
+    r = coord.post("/api/followups", json={
+        "encounter_id": enc.id, "intervention_id": call["id"], "contact_successful": True,
+        "patient_feedback": "I am experiencing difficulty breathing.",
+        "symptoms": ["breathless"], "escalate": True,
+        "concern": "Difficulty breathing", "severity": "AMBER"})
+    assert r.status_code == 200 and r.json()["escalation_id"]
+    esc = db.get(Escalation, r.json()["escalation_id"])
+    assert esc.reported_concern == "Difficulty breathing"
+    assert db.scalar(select(Notification).where(Notification.ref == f"escalation:{esc.id}"))
+    listed = c.get("/api/escalations?status=active").json()["items"]
+    assert any(e["id"] == esc.id and e["display_status"] == "Open" for e in listed)
+    assert c.post(f"/api/escalations/{esc.id}/ack").json()["display_status"] == "Under review"
+    done = c.post(f"/api/escalations/{esc.id}/assess",
+                  json={"assessment": "bring_forward_appointment", "note": "Seen tomorrow"})
+    assert done.json()["display_status"] == "Resolved"
+    assert done.json()["reported_concern"] == "Difficulty breathing"  # original preserved
+    iv = coord.get(f"/api/interventions?encounter_id={enc.id}").json()["items"]
+    assert next(i for i in iv if i["id"] == call["id"])["status"] == "IN_PROGRESS"
+
+
+def test_department_scoping_hides_other_departments(login, db):
+    other = make_encounter(db, 30, department="General Medicine")
+    mine = make_encounter(db, 31, department="Cardiology")
+    ravi = login("ravi")
+    assert ravi.get(f"/api/encounters/{other.id}").status_code == 404
+    assert ravi.get(f"/api/encounters/{mine.id}").status_code == 200
+    ids = {e["id"] for e in ravi.get("/api/encounters?page_size=100").json()["items"]}
+    assert mine.id in ids and other.id not in ids
+
+
+def test_csv_import_reports_rejected_rows(login):
+    admin = login("admin")
+    template = admin.get("/api/patients/import/template").text.splitlines()
+    header, sample = template[0], template[1]
+    rows = []
+    for n in range(50):
+        row = sample.replace("P2001", f"PX{n:03d}")
+        if n == 5:
+            row = row.replace("Cardiology", "Dermatology")
+        if n == 17:
+            row = row.replace("[60-70)", "sixty")
+        if n == 33:
+            row = row.replace(",44,", ",many,")
+        rows.append(row)
+    data = "\n".join([header, *rows])
+    r = admin.post("/api/patients/import?score=false",
+                   files={"file": ("p.csv", io.BytesIO(data.encode()), "text/csv")})
+    body = r.json()
+    assert body["accepted"] == 47 and body["rejected_count"] == 3
+    assert [x["row"] for x in body["rejected"]] == [7, 19, 35]
+    assert login("coordinator").post(
+        "/api/patients/import", files={"file": ("p.csv", b"x", "text/csv")}).status_code == 403
+
+
+def test_admin_user_and_department_management(login):
+    admin = login("admin")
+    d = admin.post("/api/departments", json={"name": "Nephrology", "description": "Kidney"})
+    assert d.status_code == 201
+    assert admin.post("/api/departments", json={"name": "nephrology"}).status_code == 409
+    u = admin.post("/api/users", json={
+        "email": "new.coord@careguard.demo", "full_name": "New Coordinator",
+        "role": "coordinator", "department_id": d.json()["id"], "password": "a-long-password"})
+    assert u.status_code == 201
+    uid = u.json()["id"]
+    upd = admin.put(f"/api/users/{uid}", json={
+        "full_name": "New Coordinator", "role": "coordinator",
+        "department_id": d.json()["id"], "is_active": False})
+    assert upd.json()["is_active"] is False
+    me = admin.get("/api/auth/me").json()["user"]
+    lock = admin.put(f"/api/users/{me['id']}", json={
+        "full_name": me["full_name"], "role": "admin", "is_active": False})
+    assert lock.status_code == 422
+    assert login("clinician").post("/api/users", json={}).status_code in (403, 422)
+
+
+def test_dashboards_and_leadership_use_verified_outcomes_only(login, db):
+    c = login("clinician")
+    enc = _discharged_patient(c, db, 100)
+    lead = login("leader")
+    before = lead.get("/api/analytics/leadership").json()["verified"]["total"]
+    assert c.post(f"/api/outcomes/{enc.id}", json={"status": "READMITTED_30D"}).status_code == 200
+    after = lead.get("/api/analytics/leadership").json()
+    assert after["verified"]["total"] == before + 1
+    assert "simulated" in after["label"]
+    for role, path in (("clinician", "/api/dashboard/clinician"),
+                       ("coordinator", "/api/dashboard/coordinator"),
+                       ("admin", "/api/admin/overview")):
+        assert login(role).get(path).status_code == 200
+    assert login("coordinator").get("/api/analytics/leadership").status_code == 403

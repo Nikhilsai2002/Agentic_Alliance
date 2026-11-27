@@ -1,0 +1,479 @@
+"""Clinical workflow rules (F04, U09, PRD modules 6-11).
+
+Invariants enforced here (tested):
+- Discharge readiness and risk score are separate; a score never changes readiness.
+- Only a FIT_FOR_DISCHARGE patient can be discharged, and only a discharged patient with
+  an approved plan gets coordinator activities. NOT_FIT / POSTPONED never create tasks.
+- Reject needs a reason; NOT_FIT / POSTPONED need a reason; FIT with open mandatory
+  checklist items needs a typed reason.
+- Overdue is derived from due date and status; it is never stored as completed.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import clock
+from app.models import (
+    CarePlan,
+    ClinicalReview,
+    Encounter,
+    EncounterStatus,
+    Escalation,
+    EscalationStatus,
+    FollowUpRecord,
+    Intervention,
+    InterventionStatus,
+    ItemStatus,
+    Notification,
+    Outcome,
+    OutcomeStatus,
+    Readiness,
+    ReadinessItem,
+    ReviewStatus,
+    RiskPrediction,
+    Role,
+    TriageColour,
+    User,
+)
+from app.services import audit_chain, recommend, scoring
+
+IS = InterventionStatus
+ACTIVE_STATUSES = {IS.APPROVED, IS.ASSIGNED, IS.IN_PROGRESS}
+TERMINAL_STATUSES = {IS.COMPLETED, IS.CANCELLED, IS.REJECTED}
+REJECT_REASONS = {"already_arranged", "patient_declined", "clinical_judgement", "data_wrong",
+                  "other"}
+
+# Coordinator transitions (PRD: Assigned -> In progress -> Completed; terminal Cancelled)
+COORDINATOR_TRANSITIONS = {
+    IS.APPROVED: {IS.ASSIGNED, IS.CANCELLED},
+    IS.ASSIGNED: {IS.IN_PROGRESS, IS.COMPLETED, IS.CANCELLED},
+    IS.IN_PROGRESS: {IS.COMPLETED, IS.CANCELLED},
+    IS.ESCALATED: {IS.IN_PROGRESS, IS.COMPLETED},
+}
+
+READINESS_ITEMS = [
+    ("med_reconciliation", "Medication reconciliation reviewed", "clinician"),
+    ("follow_up_booked", "Follow-up appointment booked within 7 days", "coordinator"),
+    ("transport", "Transport home arranged", "coordinator"),
+    ("caregiver", "Caregiver identified (name and phone)", "coordinator"),
+    ("teach_back", "Teach-back completed", "coordinator"),
+    ("pending_results", "Pending test results reviewed", "clinician"),
+    ("messaging_consent", "Messaging consent recorded", "coordinator"),
+    ("emergency_instructions", "Emergency instructions given in preferred language",
+     "coordinator"),
+]
+READINESS_LABELS = {k: label for k, label, _ in READINESS_ITEMS}
+
+
+def bad_request(code: str, message: str, status: int = 422) -> HTTPException:
+    return HTTPException(status, {"code": code, "message": message})
+
+
+def is_overdue(iv: Intervention, now: dt.datetime | None = None) -> bool:
+    now = now or clock.now()
+    return bool(iv.due_at and iv.status in ACTIVE_STATUSES and iv.due_at < now)
+
+
+def display_status(iv: Intervention, now: dt.datetime | None = None) -> str:
+    return "OVERDUE" if is_overdue(iv, now) else iv.status.value
+
+
+def latest_prediction(db: Session, enc_id: int) -> RiskPrediction | None:
+    return db.scalar(select(RiskPrediction).where(
+        RiskPrediction.encounter_id == enc_id, RiskPrediction.is_latest.is_(True)))
+
+
+def current_plan(db: Session, enc_id: int) -> CarePlan | None:
+    return db.scalar(select(CarePlan).where(
+        CarePlan.encounter_id == enc_id, CarePlan.is_current.is_(True)))
+
+
+def plan_interventions(db: Session, plan_id: int) -> list[Intervention]:
+    return list(db.scalars(select(Intervention).where(Intervention.plan_id == plan_id)
+                           .order_by(Intervention.id)))
+
+
+def _snapshot(ivs: list[Intervention]) -> list[dict]:
+    return [{"id": i.id, "intervention_type": i.intervention_type, "description": i.description,
+             "due_offset_days": i.due_offset_days, "status": i.status.value}
+            for i in ivs if i.status not in (IS.CANCELLED,)]
+
+
+# ------------------------------------------------------------------ readiness checklist (U09)
+def ensure_readiness_items(db: Session, enc: Encounter) -> list[ReadinessItem]:
+    existing = {r.item_key: r for r in db.scalars(
+        select(ReadinessItem).where(ReadinessItem.encounter_id == enc.id))}
+    for key, _label, owner in READINESS_ITEMS:
+        if key not in existing:
+            existing[key] = ReadinessItem(encounter_id=enc.id, item_key=key, owner_role=owner)
+            db.add(existing[key])
+    db.flush()
+    order = [k for k, _, _ in READINESS_ITEMS]
+    return sorted(existing.values(), key=lambda r: order.index(r.item_key)
+                  if r.item_key in order else 99)
+
+
+def open_mandatory_items(db: Session, enc: Encounter) -> list[ReadinessItem]:
+    return [r for r in ensure_readiness_items(db, enc)
+            if r.mandatory and r.status not in (ItemStatus.DONE, ItemStatus.NA)]
+
+
+def set_readiness_item(db: Session, enc: Encounter, key: str, status: ItemStatus,
+                       note: str | None, user: User) -> ReadinessItem:
+    if key not in READINESS_LABELS:
+        raise bad_request("unknown_item", "Unknown checklist item", 404)
+    item = next(r for r in ensure_readiness_items(db, enc) if r.item_key == key)
+    item.status = status
+    item.note = note
+    item.done_by = user.id if status == ItemStatus.DONE else None
+    item.done_at = clock.now() if status == ItemStatus.DONE else None
+    audit_chain.record(db, user, "readiness_item.update", "encounter", enc.id,
+                       {"item": key, "status": status.value, "note": note})
+    return item
+
+
+# ------------------------------------------------------------------ discharge readiness
+def set_readiness(db: Session, enc: Encounter, readiness: Readiness, reason: str | None,
+                  user: User) -> Encounter:
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("already_discharged", "Readiness can only change before discharge")
+    reason = (reason or "").strip() or None
+    if readiness in (Readiness.NOT_FIT_FOR_DISCHARGE, Readiness.DISCHARGE_POSTPONED) and not reason:
+        raise bad_request("reason_required", "A reason is required for this readiness state")
+    open_items = open_mandatory_items(db, enc) if readiness == Readiness.FIT_FOR_DISCHARGE else []
+    if open_items and not reason:
+        names = ", ".join(READINESS_LABELS[i.item_key] for i in open_items)
+        raise bad_request("open_checklist_items",
+                          f"{len(open_items)} checklist items are open ({names}). "
+                          "Type a reason to mark fit anyway.")
+    before = enc.readiness.value
+    enc.readiness = readiness
+    enc.readiness_reason = reason
+    audit_chain.record(db, user, "encounter.readiness", "encounter", enc.id, {
+        "before": before, "after": readiness.value, "reason": reason,
+        "open_items": [i.item_key for i in open_items]})
+    return enc
+
+
+# ------------------------------------------------------------------ plans
+def generate_plan(db: Session, enc: Encounter, user: User | None) -> CarePlan:
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("already_discharged", "Plans are generated before discharge")
+    pred = latest_prediction(db, enc.id) or scoring.score_encounter(db, enc)
+    old = current_plan(db, enc.id)
+    version = 1
+    if old:
+        old.is_current = False
+        version = old.version + 1
+        for iv in plan_interventions(db, old.id):
+            if iv.status not in TERMINAL_STATUSES:
+                iv.status = IS.CANCELLED
+                iv.updated_at = clock.now()
+    plan = CarePlan(encounter_id=enc.id, prediction_id=pred.id, version=version, actions_json=[],
+                    status=ReviewStatus.PENDING, is_current=True,
+                    created_by=user.id if user else None)
+    db.add(plan)
+    db.flush()
+    ivs = [Intervention(plan_id=plan.id, encounter_id=enc.id, status=IS.AWAITING_APPROVAL, **a)
+           for a in recommend.recommend(pred)]
+    db.add_all(ivs)
+    db.flush()
+    plan.actions_json = _snapshot(ivs)
+    audit_chain.record(db, user, "plan.generate", "care_plan", plan.id, {
+        "encounter_id": enc.id, "version": version, "band": pred.band,
+        "actions": [a["intervention_type"] for a in plan.actions_json]})
+    return plan
+
+
+def _review(db, plan, user, status, reason_code=None, comment=None) -> ClinicalReview:
+    rv = ClinicalReview(encounter_id=plan.encounter_id, plan_id=plan.id, status=status,
+                        reason_code=reason_code, comment=comment, reviewer_id=user.id,
+                        decided_at=clock.now())
+    db.add(rv)
+    return rv
+
+
+def _require_pending(plan: CarePlan):
+    if not plan.is_current:
+        raise bad_request("stale_plan", "This plan has been replaced by a newer version", 409)
+    if plan.status != ReviewStatus.PENDING:
+        raise bad_request("already_reviewed", f"Plan already {plan.status.value.lower()}", 409)
+
+
+def approve_plan(db: Session, plan: CarePlan, user: User, comment: str | None) -> CarePlan:
+    _require_pending(plan)
+    plan.status = ReviewStatus.APPROVED
+    plan.clinician_id, plan.clinician_comments, plan.approved_at = user.id, comment, clock.now()
+    for iv in plan_interventions(db, plan.id):
+        if iv.status == IS.AWAITING_APPROVAL:
+            iv.status = IS.APPROVED
+            iv.updated_at = clock.now()
+    _review(db, plan, user, ReviewStatus.APPROVED, comment=comment)
+    audit_chain.record(db, user, "plan.approve", "care_plan", plan.id,
+                       {"encounter_id": plan.encounter_id, "comment": comment})
+    activate_if_ready(db, db.get(Encounter, plan.encounter_id), user)
+    return plan
+
+
+def reject_plan(db: Session, plan: CarePlan, user: User, reason_code: str,
+                comment: str | None) -> CarePlan:
+    _require_pending(plan)
+    if reason_code not in REJECT_REASONS:
+        raise bad_request("reason_required", "Choose a reason for rejecting the plan")
+    if reason_code == "other" and not (comment or "").strip():
+        raise bad_request("comment_required", "Add a comment when the reason is 'other'")
+    plan.status = ReviewStatus.REJECTED
+    plan.clinician_id, plan.clinician_comments = user.id, comment
+    for iv in plan_interventions(db, plan.id):
+        if iv.status == IS.AWAITING_APPROVAL:
+            iv.status = IS.REJECTED
+            iv.updated_at = clock.now()
+    _review(db, plan, user, ReviewStatus.REJECTED, reason_code, comment)
+    audit_chain.record(db, user, "plan.reject", "care_plan", plan.id, {
+        "encounter_id": plan.encounter_id, "reason": reason_code, "comment": comment})
+    return plan
+
+
+def modify_plan(db: Session, plan: CarePlan, user: User, actions: list[dict],
+                comment: str | None) -> CarePlan:
+    """Clinician edits and approves in one decision. Records a diff (U11)."""
+    _require_pending(plan)
+    if not actions:
+        raise bad_request("empty_plan", "A modified plan needs at least one action")
+    ivs = {iv.id: iv for iv in plan_interventions(db, plan.id)}
+    before = _snapshot(list(ivs.values()))
+    keep_ids = set()
+    for a in actions:
+        iid = a.get("id")
+        if iid and iid in ivs:
+            iv = ivs[iid]
+            iv.description = a.get("description", iv.description).strip()[:300]
+            iv.due_offset_days = int(a.get("due_offset_days", iv.due_offset_days))
+            keep_ids.add(iid)
+        else:
+            iv = Intervention(plan_id=plan.id, encounter_id=plan.encounter_id,
+                              intervention_type=a.get("intervention_type") or "custom",
+                              description=(a.get("description") or "").strip()[:300],
+                              due_offset_days=int(a.get("due_offset_days", 3)),
+                              rationale="Added by clinician", status=IS.AWAITING_APPROVAL)
+            if not iv.description:
+                raise bad_request("description_required", "Each action needs a description")
+            db.add(iv)
+            db.flush()
+            ivs[iv.id] = iv
+            keep_ids.add(iv.id)
+    for iid, iv in ivs.items():
+        iv.status = IS.APPROVED if iid in keep_ids else IS.CANCELLED
+        iv.updated_at = clock.now()
+    after = _snapshot([ivs[i] for i in sorted(keep_ids)])
+    plan.status = ReviewStatus.MODIFIED
+    plan.actions_json = after
+    plan.clinician_id, plan.clinician_comments, plan.approved_at = user.id, comment, clock.now()
+    _review(db, plan, user, ReviewStatus.MODIFIED, comment=comment)
+    diff = plan_diff(before, after)
+    audit_chain.record(db, user, "plan.modify", "care_plan", plan.id,
+                       {"encounter_id": plan.encounter_id, "diff": diff, "comment": comment})
+    activate_if_ready(db, db.get(Encounter, plan.encounter_id), user)
+    return plan
+
+
+def plan_diff(before: list[dict], after: list[dict]) -> dict:
+    b = {x["id"]: x for x in before}
+    a = {x["id"]: x for x in after}
+    changed = []
+    for i in set(b) & set(a):
+        fields = {k: [b[i][k], a[i][k]] for k in ("description", "due_offset_days")
+                  if b[i][k] != a[i][k]}
+        if fields:
+            changed.append({"id": i, "changes": fields})
+    return {"added": [a[i] for i in set(a) - set(b)], "removed": [b[i] for i in set(b) - set(a)],
+            "changed": changed}
+
+
+# ------------------------------------------------------------------ discharge + activation
+def discharge(db: Session, enc: Encounter, user: User) -> Encounter:
+    if enc.status != EncounterStatus.ADMITTED:
+        raise bad_request("already_discharged", "Encounter already discharged", 409)
+    if enc.readiness != Readiness.FIT_FOR_DISCHARGE:
+        raise bad_request("not_fit", "Only a patient marked fit for discharge can be discharged")
+    enc.status = EncounterStatus.DISCHARGED
+    enc.discharged_at = clock.now()
+    if not db.scalar(select(Outcome).where(Outcome.encounter_id == enc.id)):
+        db.add(Outcome(encounter_id=enc.id, status=OutcomeStatus.UNKNOWN,
+                       is_simulated=enc.is_synthetic))
+    audit_chain.record(db, user, "encounter.discharge", "encounter", enc.id, {})
+    activate_if_ready(db, enc, user)
+    return enc
+
+
+def pick_coordinator(db: Session, enc: Encounter) -> User | None:
+    q = select(User).where(User.role == Role.COORDINATOR, User.is_active.is_(True))
+    return (db.scalar(q.where(User.department_id == enc.department_id).order_by(User.id))
+            or db.scalar(q.where(User.department_id.is_(None)).order_by(User.id)))
+
+
+def activate_if_ready(db: Session, enc: Encounter, user: User | None) -> int:
+    """Create coordinator work only for discharged, fit patients with an approved plan."""
+    if enc.status != EncounterStatus.DISCHARGED or enc.readiness != Readiness.FIT_FOR_DISCHARGE:
+        return 0
+    plan = current_plan(db, enc.id)
+    if not plan or plan.status not in (ReviewStatus.APPROVED, ReviewStatus.MODIFIED):
+        return 0
+    coord = pick_coordinator(db, enc)
+    n = 0
+    for iv in plan_interventions(db, plan.id):
+        if iv.status == IS.APPROVED:
+            iv.status = IS.ASSIGNED
+            iv.assigned_coordinator_id = coord.id if coord else None
+            iv.due_at = enc.discharged_at + dt.timedelta(days=iv.due_offset_days)
+            iv.updated_at = clock.now()
+            n += 1
+    if n:
+        audit_chain.record(db, user, "plan.activate", "encounter", enc.id,
+                           {"activated": n, "coordinator_id": coord.id if coord else None})
+    return n
+
+
+# ------------------------------------------------------------------ coordinator actions
+def change_intervention_status(db: Session, iv: Intervention, new: IS, user: User,
+                               comment: str | None) -> Intervention:
+    allowed = COORDINATOR_TRANSITIONS.get(iv.status, set())
+    if new not in allowed:
+        raise bad_request("invalid_transition",
+                          f"Cannot move from {iv.status.value} to {new.value}", 409)
+    if new == IS.CANCELLED and not (comment or "").strip():
+        raise bad_request("comment_required", "Add a reason when cancelling an activity")
+    before = iv.status.value
+    iv.status = new
+    iv.updated_at = clock.now()
+    if comment:
+        iv.coordinator_comments = comment
+    if new == IS.COMPLETED:
+        iv.completed_at = clock.now()
+    audit_chain.record(db, user, "intervention.status", "intervention", iv.id, {
+        "encounter_id": iv.encounter_id, "before": before, "after": new.value,
+        "comment": comment})
+    return iv
+
+
+def notify_clinicians(db: Session, enc: Encounter, kind: str, title: str, ref: str) -> None:
+    db.add(Notification(role=Role.CLINICIAN.value, department_id=enc.department_id, kind=kind,
+                        title=title, ref=ref))
+
+
+def raise_escalation(db: Session, enc: Encounter, user: User | None, concern: str,
+                     severity: TriageColour, source: str = "coordinator",
+                     source_ref: str | None = None) -> Escalation:
+    if not concern.strip():
+        raise bad_request("concern_required", "Describe the reported concern")
+    sla = 10 if severity == TriageColour.RED else 120
+    esc = Escalation(encounter_id=enc.id, source=source, source_ref=source_ref,
+                     severity=severity, status=EscalationStatus.OPEN, sla_ack_minutes=sla,
+                     reported_concern=concern.strip(), raised_by=user.id if user else None)
+    db.add(esc)
+    db.flush()
+    notify_clinicians(db, enc, "escalation", f"{severity.value} escalation: {concern[:80]}",
+                      f"escalation:{esc.id}")
+    audit_chain.record(db, user, "escalation.raise", "escalation", esc.id, {
+        "encounter_id": enc.id, "severity": severity.value, "concern": concern})
+    return esc
+
+
+def record_follow_up(db: Session, enc: Encounter, user: User, data: dict) -> FollowUpRecord:
+    if enc.status != EncounterStatus.DISCHARGED:
+        raise bad_request("not_discharged", "Follow-ups are recorded after discharge")
+    iv = None
+    if data.get("intervention_id"):
+        iv = db.get(Intervention, data["intervention_id"])
+        if not iv or iv.encounter_id != enc.id:
+            raise bad_request("bad_intervention", "Activity does not belong to this patient")
+    prior = db.scalars(select(FollowUpRecord).where(FollowUpRecord.encounter_id == enc.id)).all()
+    rec = FollowUpRecord(
+        encounter_id=enc.id, intervention_id=iv.id if iv else None,
+        call_at=data.get("call_at") or clock.now(), attempt_number=len(prior) + 1,
+        contact_successful=bool(data.get("contact_successful")),
+        patient_feedback=data.get("patient_feedback"), symptoms=data.get("symptoms") or [],
+        next_action=data.get("next_action"), next_follow_up_at=data.get("next_follow_up_at"),
+        outcome="contacted" if data.get("contact_successful") else "no_contact",
+        note=data.get("comments"), user_id=user.id,
+    )
+    db.add(rec)
+    db.flush()
+    if data.get("escalate"):
+        esc = raise_escalation(
+            db, enc, user, data.get("concern") or data.get("patient_feedback") or "",
+            TriageColour(data.get("severity") or "AMBER"), "coordinator", f"followup:{rec.id}")
+        rec.escalation_id = esc.id
+        if iv and iv.status in ACTIVE_STATUSES:
+            iv.status = IS.ESCALATED
+            iv.updated_at = clock.now()
+    elif iv and data.get("complete_activity") and rec.contact_successful:
+        change_intervention_status(db, iv, IS.COMPLETED, user, data.get("comments"))
+    elif iv and iv.status == IS.ASSIGNED:
+        change_intervention_status(db, iv, IS.IN_PROGRESS, user, None)
+    audit_chain.record(db, user, "followup.record", "follow_up", rec.id, {
+        "encounter_id": enc.id, "attempt": rec.attempt_number,
+        "contact_successful": rec.contact_successful, "escalated": bool(rec.escalation_id)})
+    return rec
+
+
+ESCALATION_DISPLAY = {
+    EscalationStatus.OPEN: "Open", EscalationStatus.ACKNOWLEDGED: "Under review",
+    EscalationStatus.ASSESSED: "Under review", EscalationStatus.RESOLVED: "Resolved",
+    EscalationStatus.TIMED_OUT: "Open",
+}
+ASSESSMENT_CHOICES = {"advise_home_care", "bring_forward_appointment",
+                      "recommend_emergency_department", "other"}
+
+
+def acknowledge_escalation(db: Session, esc: Escalation, user: User) -> Escalation:
+    if esc.status not in (EscalationStatus.OPEN, EscalationStatus.TIMED_OUT):
+        raise bad_request("already_acknowledged", "Escalation already under review", 409)
+    esc.status, esc.ack_at, esc.ack_by = EscalationStatus.ACKNOWLEDGED, clock.now(), user.id
+    audit_chain.record(db, user, "escalation.acknowledge", "escalation", esc.id, {})
+    return esc
+
+
+def resolve_escalation(db: Session, esc: Escalation, user: User, assessment: str,
+                       note: str | None) -> Escalation:
+    if esc.status == EscalationStatus.RESOLVED:
+        raise bad_request("already_resolved", "Escalation already resolved", 409)
+    if assessment not in ASSESSMENT_CHOICES:
+        raise bad_request("assessment_required", "Choose a clinical assessment")
+    if assessment == "other" and not (note or "").strip():
+        raise bad_request("comment_required", "Add a comment when the assessment is 'other'")
+    if not esc.ack_at:
+        esc.ack_at, esc.ack_by = clock.now(), user.id
+    esc.status = EscalationStatus.RESOLVED
+    esc.assessment_json = {"decision": assessment, "by": user.id}
+    esc.resolution_note = note
+    esc.resolved_at = clock.now()
+    # The escalated activity returns to the coordinator's queue
+    for iv in db.scalars(select(Intervention).where(
+            Intervention.encounter_id == esc.encounter_id, Intervention.status == IS.ESCALATED)):
+        iv.status = IS.IN_PROGRESS
+        iv.updated_at = clock.now()
+    audit_chain.record(db, user, "escalation.resolve", "escalation", esc.id,
+                       {"assessment": assessment, "note": note})
+    return esc
+
+
+def record_outcome(db: Session, enc: Encounter, status: OutcomeStatus, user: User) -> Outcome:
+    if enc.status != EncounterStatus.DISCHARGED:
+        raise bad_request("not_discharged", "Outcomes are recorded after discharge")
+    out = db.scalar(select(Outcome).where(Outcome.encounter_id == enc.id))
+    if not out:
+        out = Outcome(encounter_id=enc.id, is_simulated=enc.is_synthetic)
+        db.add(out)
+    before = out.status.value if out.status else None
+    out.status = status
+    verified = status != OutcomeStatus.UNKNOWN
+    out.verified_by = user.id if verified else None
+    out.verified_at = clock.now() if verified else None
+    audit_chain.record(db, user, "outcome.record", "encounter", enc.id,
+                       {"before": before, "after": status.value})
+    return out

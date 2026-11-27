@@ -1,0 +1,190 @@
+"""Encounters, discharge readiness, checklist, discharge, outcomes, summary, brief."""
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import (
+    Encounter,
+    EncounterStatus,
+    ItemStatus,
+    OutcomeStatus,
+    Patient,
+    Readiness,
+    RiskPrediction,
+    Role,
+    User,
+)
+from app.routes.common import get_encounter, paginate
+from app.security import STAFF, require_role
+from app.services import present, scoping, workflow
+
+router = APIRouter(tags=["encounters"])
+CLIN = (Role.CLINICIAN, Role.ADMIN)
+
+
+@router.get("/api/encounters")
+def list_encounters(
+    status: EncounterStatus | None = None, readiness: Readiness | None = None,
+    band: str | None = None, department_id: int | None = None, search: str | None = None,
+    plan_status: str | None = None,
+    page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+    db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF)),
+):
+    q = scoping.scope_encounters(select(Encounter).join(Patient), user)
+    if status:
+        q = q.where(Encounter.status == status)
+    if readiness:
+        q = q.where(Encounter.readiness == readiness)
+    if department_id:
+        q = q.where(Encounter.department_id == department_id)
+    if search:
+        like = f"%{search.strip()}%"
+        q = q.where(or_(Patient.mrn.ilike(like), Patient.full_name.ilike(like),
+                        Encounter.encounter_code.ilike(like)))
+    if band:
+        q = q.join(RiskPrediction, (RiskPrediction.encounter_id == Encounter.id)
+                   & RiskPrediction.is_latest.is_(True)).where(RiskPrediction.band == band.upper())
+    rows = [present.encounter_summary(db, e) for e in db.scalars(q.order_by(Encounter.id))]
+    if plan_status:
+        rows = [r for r in rows if (r["plan_status"] or "NONE") == plan_status]
+    # Highest risk first within the page set
+    rows.sort(key=lambda r: -(r["risk"]["probability"] if r["risk"] else -1))
+    start = (page - 1) * page_size
+    return paginate(page, page_size, len(rows), rows[start:start + page_size])
+
+
+@router.get("/api/encounters/{encounter_id}")
+def encounter_detail(encounter_id: int, db: Session = Depends(get_db),
+                     user: User = Depends(require_role(*STAFF))):
+    enc = get_encounter(db, encounter_id, user)
+    out = present.encounter_detail(db, enc)
+    db.commit()  # readiness items may have been created
+    return out
+
+
+@router.get("/api/briefs/{encounter_id}")
+def brief(encounter_id: int, db: Session = Depends(get_db),
+          user: User = Depends(require_role(*STAFF))):
+    """U08 30-second Clinical Brief: same stored data as the record, compact."""
+    d = encounter_detail(encounter_id, db, user)
+    return {k: d[k] for k in ("id", "encounter_code", "patient", "department", "status",
+                              "readiness", "readiness_label", "length_of_stay", "prediction",
+                              "explanation", "plan", "readiness_items")} | {
+        "open_checklist_items": sum(1 for i in d["readiness_items"]
+                                    if i["status"] not in ("DONE", "NA")),
+        "medication_flags": (d["prediction"] or {}).get("medication_flags") or [],
+    }
+
+
+class ReadinessIn(BaseModel):
+    readiness: Readiness
+    reason: str | None = None
+
+
+@router.put("/api/encounters/{encounter_id}/discharge-readiness")
+def set_readiness(encounter_id: int, body: ReadinessIn, db: Session = Depends(get_db),
+                  user: User = Depends(require_role(*CLIN))):
+    enc = get_encounter(db, encounter_id, user)
+    workflow.set_readiness(db, enc, body.readiness, body.reason, user)
+    db.commit()
+    return present.encounter_summary(db, enc)
+
+
+@router.post("/api/encounters/{encounter_id}/discharge")
+def discharge(encounter_id: int, db: Session = Depends(get_db),
+              user: User = Depends(require_role(*CLIN))):
+    enc = get_encounter(db, encounter_id, user)
+    workflow.discharge(db, enc, user)
+    db.commit()
+    return present.encounter_summary(db, enc)
+
+
+@router.get("/api/readiness/{encounter_id}")
+def readiness_items(encounter_id: int, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(*STAFF))):
+    enc = get_encounter(db, encounter_id, user)
+    items = workflow.ensure_readiness_items(db, enc)
+    db.commit()
+    return [{"item_key": i.item_key, "label": workflow.READINESS_LABELS[i.item_key],
+             "status": i.status.value, "owner_role": i.owner_role, "note": i.note} for i in items]
+
+
+class ItemIn(BaseModel):
+    status: ItemStatus
+    note: str | None = None
+
+
+@router.put("/api/readiness/{encounter_id}/{item_key}")
+def set_item(encounter_id: int, item_key: str, body: ItemIn, db: Session = Depends(get_db),
+             user: User = Depends(require_role(Role.CLINICIAN, Role.COORDINATOR, Role.ADMIN))):
+    enc = get_encounter(db, encounter_id, user)
+    item = workflow.set_readiness_item(db, enc, item_key, body.status, body.note, user)
+    db.commit()
+    return {"item_key": item.item_key, "status": item.status.value, "note": item.note}
+
+
+@router.get("/api/discharge-summary/{encounter_id}")
+def discharge_summary(encounter_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(require_role(*STAFF))):
+    return present.discharge_summary(db, get_encounter(db, encounter_id, user))
+
+
+class OutcomeIn(BaseModel):
+    status: OutcomeStatus
+
+
+@router.post("/api/outcomes/{encounter_id}")
+def record_outcome(encounter_id: int, body: OutcomeIn, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(*CLIN))):
+    enc = get_encounter(db, encounter_id, user)
+    out = workflow.record_outcome(db, enc, body.status, user)
+    db.commit()
+    return {"encounter_id": enc.id, "status": out.status.value,
+            "verified_at": present.iso(out.verified_at)}
+
+
+@router.get("/api/outcomes/{encounter_id}")
+def get_outcome(encounter_id: int, db: Session = Depends(get_db),
+                user: User = Depends(require_role(*STAFF))):
+    return present.encounter_detail(db, get_encounter(db, encounter_id, user))["outcome"]
+
+
+@router.get("/api/patients")
+def list_patients(search: str | None = None, department_id: int | None = None,
+                  page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+                  db: Session = Depends(get_db), user: User = Depends(require_role(*STAFF))):
+    q = scoping.scope_encounters(select(Patient).join(Encounter), user).distinct()
+    if department_id:
+        q = q.where(Encounter.department_id == department_id)
+    if search:
+        like = f"%{search.strip()}%"
+        q = q.where(or_(Patient.mrn.ilike(like), Patient.full_name.ilike(like)))
+    total = db.scalar(select(func.count()).select_from(q.subquery()))
+    patients = db.scalars(q.order_by(Patient.mrn).offset((page - 1) * page_size)
+                          .limit(page_size)).all()
+    items = []
+    for p in patients:
+        encs = sorted(p.encounters, key=lambda e: e.admitted_at, reverse=True)
+        latest = encs[0] if encs else None
+        items.append({"id": p.id, "mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
+                      "age_band": p.age_band, "is_synthetic": p.is_synthetic,
+                      "encounters": len(encs),
+                      "latest_encounter":
+                          present.encounter_summary(db, latest) if latest else None})
+    return paginate(page, page_size, total, items)
+
+
+@router.get("/api/patients/{patient_id}")
+def get_patient(patient_id: int, db: Session = Depends(get_db),
+                user: User = Depends(require_role(*STAFF))):
+    p = db.get(Patient, patient_id)
+    encs = [e for e in (p.encounters if p else []) if scoping.can_see(user, e)]
+    if not p or not encs:
+        from fastapi import HTTPException
+        raise HTTPException(404, {"code": "not_found", "message": "Patient not found"})
+    return {"id": p.id, "mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
+            "age_band": p.age_band, "preferred_language": p.preferred_language,
+            "is_synthetic": p.is_synthetic,
+            "encounters": [present.encounter_summary(db, e) for e in encs]}

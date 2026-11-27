@@ -15,7 +15,13 @@ from app.models import Department, Role, User
 from app.security import hash_password
 
 DEMO_DEFAULT_PASSWORD = "CareGuard-Demo-2026"
-DEPARTMENTS = ["Cardiology", "Endocrinology", "Pulmonology", "Neurology", "General Medicine"]
+DEPARTMENTS = {
+    "Cardiology": "Heart failure, arrhythmia and other circulatory conditions",
+    "Endocrinology": "Diabetes and metabolic conditions",
+    "Pulmonology": "Respiratory conditions",
+    "Neurology": "Nervous system conditions",
+    "General Medicine": "All other admissions",
+}
 
 # (email, full name, role, department, senior, settings attribute for password)
 DEMO_USERS = [
@@ -28,6 +34,15 @@ DEMO_USERS = [
      "seed_coordinator_password"),
     ("leader@careguard.demo", "Hospital lead (demo)", Role.LEADER, None, False,
      "seed_leader_password"),
+    # Department-scoped staff (see only their department)
+    ("dr.ravi@careguard.demo", "Dr. Ravi (Cardiology)", Role.CLINICIAN, "Cardiology", False,
+     "seed_clinician_password"),
+    ("dr.priya@careguard.demo", "Dr. Priya (Neurology)", Role.CLINICIAN, "Neurology", False,
+     "seed_clinician_password"),
+    ("suresh@careguard.demo", "Suresh (Cardiology coordinator)", Role.COORDINATOR, "Cardiology",
+     False, "seed_coordinator_password"),
+    ("karthik@careguard.demo", "Karthik (General Medicine coordinator)", Role.COORDINATOR,
+     "General Medicine", False, "seed_coordinator_password"),
 ]
 
 
@@ -44,11 +59,13 @@ def _password(attr: str) -> str:
 def seed_reference(db: Session) -> dict:
     created = {"departments": 0, "users": 0}
     depts = {d.name: d for d in db.scalars(select(Department))}
-    for name in DEPARTMENTS:
+    for name, desc in DEPARTMENTS.items():
         if name not in depts:
-            depts[name] = Department(name=name)
+            depts[name] = Department(name=name, description=desc)
             db.add(depts[name])
             created["departments"] += 1
+        elif not depts[name].description:
+            depts[name].description = desc
     db.flush()
     for email, name, role, dept, senior, attr in DEMO_USERS:
         if db.scalar(select(User).where(User.email == email)):

@@ -29,6 +29,8 @@ EMAILS = {
     "clinician": "dr.rao@careguard.demo",
     "coordinator": "coord.anita@careguard.demo",
     "leader": "leader@careguard.demo",
+    "ravi": "dr.ravi@careguard.demo",  # Cardiology-scoped clinician
+    "suresh": "suresh@careguard.demo",  # Cardiology-scoped coordinator
 }
 
 
