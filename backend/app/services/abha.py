@@ -119,6 +119,16 @@ def _demo_by_aadhaar(fp: str) -> dict | None:
     return None
 
 
+def _aadhaar_holder(db: Session, fp: str) -> str | None:
+    """Name on the ABHA already tied to this Aadhaar fingerprint (demo directory or one
+    created earlier in the simulator), or None."""
+    acct = _demo_by_aadhaar(fp)
+    if acct:
+        return acct["full_name"]
+    p = db.scalar(select(AbhaProfile).where(AbhaProfile.sim_aadhaar_hash == fp))
+    return p.full_name if p else None
+
+
 def normalize_id(raw: str) -> str:
     """'91 1234 5678 9012' -> '91-1234-5678-9012'; 'Lakshmi.Iyer@sbx' -> lower case."""
     s = (raw or "").strip()
@@ -238,6 +248,14 @@ def create_start(db: Session, aadhaar: str, full_name: str, gender: str | None,
     if not identity.valid_aadhaar(digits):
         raise _err(422, "bad_aadhaar", "Aadhaar number must be 12 digits (never starting 0 or 1)")
     fp = identity.fingerprint(digits)
+    # One ABHA per Aadhaar (ABDM rule). If this Aadhaar already has one in ANOTHER name, stop
+    # here with a clear reason instead of after the OTP (the other name is masked).
+    holder = _aadhaar_holder(db, fp)
+    if holder and full_name and not identity.same_name(holder, full_name):
+        raise _err(409, "aadhaar_has_other_abha",
+                   f"Aadhaar XXXX XXXX {digits[-4:]} already has an ABHA in another name "
+                   f"({identity.masked_name(holder)}). One Aadhaar has one ABHA: check the "
+                   "number with the patient, or link their own existing ABHA instead.")
     txn, otp = _start(db, "create", None, {
         "aadhaar_hash": fp, "aadhaar_last4": digits[-4:],
         "full_name": " ".join((full_name or "").split()), "gender": gender,

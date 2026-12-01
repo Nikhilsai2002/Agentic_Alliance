@@ -158,7 +158,13 @@ export function AbhaPanel({ fullName, aadhaar, aadhaarOk, gender, age, phone, on
               <button type="button" className="btn primary" disabled={!agreed || busy} onClick={sendAadhaarOtp}>{busy ? "Sending…" : "Send Aadhaar OTP"}</button>
               <small className="muted">The OTP goes to the mobile linked to Aadhaar XXXX XXXX {aadhaar.slice(-4)}.</small>
             </div>
-          ) : (
+          ) : null}
+          {sim && !otp && (
+            <p className="abha-demo" role="note" style={{ marginTop: 8 }}>
+              Simulator: Aadhaar 2345 6789 0123, 3456 7890 1234, 4567 8901 2345 and 5678 9012 3456 already belong to the demo ABHA accounts. For a new patient, use any other 12-digit number starting 2 to 9.
+            </p>
+          )}
+          {otp && (
             <div className="grid-2" style={{ gap: 8, marginTop: 8, alignItems: "end" }}>
               <label className="field" style={{ marginBottom: 0 }}><span>Aadhaar OTP</span>{otpInput(code, setCode, "Aadhaar OTP")}</label>
               <label className="field" style={{ marginBottom: 0 }}><span>Mobile for ABHA messages</span>

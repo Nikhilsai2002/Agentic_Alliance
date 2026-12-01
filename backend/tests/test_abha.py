@@ -134,6 +134,21 @@ def test_create_abha_needs_consent_and_aadhaar_otp_one_per_aadhaar(login, db):
     assert all(aadhaar not in str(t.payload_json) for t in db.scalars(select(AbhaTxn)))
 
 
+def test_create_refused_up_front_when_aadhaar_has_an_abha_in_another_name(login, db):
+    """2345 6789 0123 is the simulator's demo Aadhaar for Lakshmi Iyer: creating an ABHA with
+    it for a different person stops before the OTP, with the other name masked."""
+    fd = login("frontdesk")
+    body = {"aadhaar": "2345 6789 0123", "full_name": "Vikas Reddy", "gender": "Male",
+            "age_band": "[20-30)", "consent_version": abha.CREATE_CONSENT_VERSION}
+    r = fd.post("/api/abha/create/start", json=body)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "aadhaar_has_other_abha"
+    msg = r.json()["error"]["message"]
+    assert "0123" in msg and "Lakshmi Iyer" not in msg and "L•" in msg
+    # The same Aadhaar for its own holder goes ahead (and links the existing ABHA)
+    body["full_name"] = "Lakshmi Iyer"
+    assert fd.post("/api/abha/create/start", json=body).status_code == 200
+
+
 def test_otp_is_single_use_limited_and_expires(login, db):
     fd = login("frontdesk")
     s = fd.post("/api/abha/link/start", json={"abha_id": "arjun.reddy@sbx"}).json()
