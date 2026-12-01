@@ -12,7 +12,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { errorText, post, useApi } from "../../api";
+import { api, errorText, post, useApi } from "../../api";
 import { useAuth } from "../../auth";
 import { DashboardToolbar } from "../../components/DashboardToolbar";
 import {
@@ -74,16 +74,19 @@ interface FrontDeskSummary {
   };
   appointments_upcoming: {
     id: number;
-    encounter_id: number;
-    encounter_code: string;
-    patient_id: number;
+    encounter_id: number | null;
+    encounter_code: string | null;
+    patient_id: number | null;
     patient_name: string;
-    mrn: string;
+    mrn: string | null;
     department: string;
     starts_at: string;
     location: string;
     status: string;
     is_synthetic: boolean;
+    source?: "phone_booking" | "follow_up";
+    phone_masked?: string;
+    reason?: string | null;
   }[];
   missed_appointments: FrontDeskSummary["appointments_upcoming"];
   messaging_queue: {
@@ -101,9 +104,10 @@ interface FrontDeskSummary {
   };
   todays_calls: {
     id: number;
-    encounter_id: number;
-    encounter_code: string;
-    patient_id: number;
+    appointment_id?: number;
+    encounter_id: number | null;
+    encounter_code: string | null;
+    patient_id: number | null;
     patient_name: string;
     mrn: string;
     department: string;
@@ -183,9 +187,10 @@ export function FrontDeskDashboard() {
   const [waOpen, setWaOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const [apptEnc, setApptEnc] = useState("");
-  const [apptAt, setApptAt] = useState("");
-  const [apptLoc, setApptLoc] = useState("Outpatient Clinic");
+  // Check-up booking for a new caller (not yet a patient)
+  const [caller, setCaller] = useState({ name: "", phone: "", dept: "", at: "", reason: "General check-up" });
+  const [rebook, setRebook] = useState<{ id: number; name: string; at: string } | null>(null);
+  const frontDesk = user?.role === "front_desk";
 
   const [consentPid, setConsentPid] = useState("");
   const [consentChannel, setConsentChannel] = useState("whatsapp");
@@ -206,13 +211,33 @@ export function FrontDeskDashboard() {
   async function bookAppointment() {
     setBusy(true);
     try {
-      await post("/api/front-desk/appointments", {
-        encounter_id: Number(apptEnc),
-        starts_at: new Date(apptAt).toISOString(),
-        location: apptLoc,
+      await post("/api/front-desk/bookings", {
+        caller_name: caller.name,
+        phone: caller.phone,
+        department_id: Number(caller.dept),
+        starts_at: new Date(caller.at).toISOString(),
+        reason: caller.reason,
       });
-      toast("ok", "Follow-up appointment booked");
+      toast("ok", `Check-up booked for ${caller.name}`);
       setBookOpen(false);
+      setCaller({ name: "", phone: "", dept: "", at: "", reason: "General check-up" });
+      summary.reload();
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateBooking(id: number, action: "arrived" | "no_show" | "cancel" | "reschedule", at?: string) {
+    setBusy(true);
+    try {
+      await api(`/api/front-desk/bookings/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(action === "reschedule" ? { action, starts_at: new Date(at!).toISOString() } : { action }),
+      });
+      toast("ok", { arrived: "Marked as arrived", no_show: "Marked as no-show", cancel: "Booking cancelled", reschedule: "Check-up rebooked" }[action]);
+      setRebook(null);
       summary.reload();
     } catch (e) {
       toast("error", errorText(e));
@@ -359,9 +384,11 @@ export function FrontDeskDashboard() {
                 <UserPlus className="w-3.5 h-3.5" /> Register / admit patient
               </Link>
             )}
-            <Button size="sm" variant="secondary" icon={<CalendarClock className="w-3.5 h-3.5" />} onClick={() => setBookOpen(true)}>
-              Book appointment
-            </Button>
+            {frontDesk && (
+              <Button size="sm" variant="secondary" icon={<CalendarClock className="w-3.5 h-3.5" />} onClick={() => setBookOpen(true)}>
+                Book appointment
+              </Button>
+            )}
             <Button size="sm" variant="secondary" icon={<ShieldCheck className="w-3.5 h-3.5" />} onClick={() => setConsentOpen(true)}>
               Record consent
             </Button>
@@ -401,7 +428,11 @@ export function FrontDeskDashboard() {
             <PhoneCall className="w-4 h-4 text-role" aria-hidden="true" />
             <div>
               <h2 className="text-base font-bold m-0">Today's calls — Daily Plan</h2>
-              <p className="text-xs text-ink-2 m-0">Prioritised outreach queue (clinical details omitted).</p>
+              <p className="text-xs text-ink-2 m-0">
+                {frontDesk
+                  ? "Reminder calls for check-ups you booked today, and rescue calls for missed ones. Admitted patients are called by their care coordinator."
+                  : "Prioritised outreach queue (clinical details omitted)."}
+              </p>
             </div>
           </div>
           <span className="text-xs font-semibold text-role tabular-nums">{s.todays_calls.length} calls</span>
@@ -414,8 +445,8 @@ export function FrontDeskDashboard() {
           searchPlaceholder="Filter calls by patient or MRN…"
           csvFilename="careguard_todays_calls.csv"
           pageSize={6}
-          emptyTitle="No urgent calls due today"
-          onRowClick={(c) => nav(`/patients/${c.encounter_id}`)}
+          emptyTitle={frontDesk ? "No check-up calls due today" : "No urgent calls due today"}
+          onRowClick={(c) => { if (c.encounter_id) nav(`/patients/${c.encounter_id}`); }}
         />
       </Card>
 
@@ -426,22 +457,32 @@ export function FrontDeskDashboard() {
             <h2 className="text-base font-bold m-0">Upcoming appointments timeline</h2>
             <span className="text-xs font-semibold text-ink-2">{s.appointments_upcoming.length} booked</span>
           </div>
+          {frontDesk && <p className="text-xs text-ink-2 m-0">Check-ups you booked for new callers.</p>}
           {!s.appointments_upcoming.length ? (
-            <EmptyState title="No upcoming appointments" description="Use Book appointment above to schedule a follow-up visit." />
+            <EmptyState title="No upcoming appointments" description={frontDesk ? "Use Book appointment above when a new caller asks for a check-up." : "No follow-up visits booked."} />
           ) : (
             <ul className="timeline">
               {s.appointments_upcoming.slice(0, 8).map((a) => (
                 <li key={a.id}>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
-                      <Link className="font-semibold text-sm text-ink no-underline hover:underline" to={`/patients/${a.encounter_id}`}>
-                        {a.patient_name}
-                      </Link>
-                      <span className="text-xs text-ink-2 ml-1.5">{a.mrn}</span>
+                      {a.encounter_id ? (
+                        <Link className="font-semibold text-sm text-ink no-underline hover:underline" to={`/patients/${a.encounter_id}`}>
+                          {a.patient_name}
+                        </Link>
+                      ) : <span className="font-semibold text-sm text-ink">{a.patient_name}</span>}
+                      <span className="text-xs text-ink-2 ml-1.5">{a.mrn ?? `New caller · ${a.phone_masked}`}</span>
                     </div>
                     <StatusChip status="BOOKED" label={dateTime(a.starts_at)} />
                   </div>
-                  <div className="text-xs text-ink-2 mt-0.5">{a.location} · {a.department}</div>
+                  <div className="text-xs text-ink-2 mt-0.5">{[a.reason, a.location, a.department].filter(Boolean).join(" · ")}</div>
+                  {a.source === "phone_booking" && frontDesk && (
+                    <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => updateBooking(a.id, "arrived")}>Arrived</Button>
+                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => setRebook({ id: a.id, name: a.patient_name, at: "" })}>Reschedule</Button>
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => updateBooking(a.id, "cancel")}>Cancel</Button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -453,6 +494,7 @@ export function FrontDeskDashboard() {
             <h2 className="text-base font-bold m-0">No-shows & missed-appointment rescue</h2>
             <StatusChip status={s.missed_appointments.length ? "MISSED" : "COMPLETED"} label={`${s.missed_appointments.length} missed`} />
           </div>
+          {frontDesk && <p className="text-xs text-ink-2 m-0">Callers who missed a check-up you booked. Call them and rebook.</p>}
           {!s.missed_appointments.length ? (
             <EmptyState title="No missed appointments" description="All scheduled follow-ups are on track." />
           ) : (
@@ -461,20 +503,16 @@ export function FrontDeskDashboard() {
                 <li key={a.id}>
                   <StatusChip status="MISSED" label="Missed" />
                   <span className="grow">
-                    <Link className="font-semibold text-sm text-ink" to={`/patients/${a.encounter_id}`}>{a.patient_name}</Link>
-                    <span className="cell-sub">{a.mrn} · {a.location} · {dateTime(a.starts_at)}</span>
+                    {a.encounter_id
+                      ? <Link className="font-semibold text-sm text-ink" to={`/patients/${a.encounter_id}`}>{a.patient_name}</Link>
+                      : <span className="font-semibold text-sm text-ink">{a.patient_name}</span>}
+                    <span className="cell-sub">{a.mrn ?? a.phone_masked} · {a.location} · {dateTime(a.starts_at)}</span>
                   </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setApptEnc(String(a.encounter_id));
-                      setApptLoc(a.location);
-                      setBookOpen(true);
-                    }}
-                  >
-                    Rebook
-                  </Button>
+                  {a.source === "phone_booking" && frontDesk && (
+                    <Button size="sm" variant="secondary" onClick={() => setRebook({ id: a.id, name: a.patient_name, at: "" })}>
+                      Rebook
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -536,12 +574,9 @@ export function FrontDeskDashboard() {
         </Card>
       </div>
 
-      {/* Unassigned / 30-day readmissions / Beds */}
+      {/* Beds (30-day readmissions & unassigned intake moved to each care coordinator's dashboard) */}
       {legacy && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Section title="30-day readmissions & unassigned intake" tour="fd-readmissions">
-            <IntakeTable rows={legacy.unassigned.length ? legacy.unassigned : legacy.readmissions} empty="No unassigned patients or 30-day readmissions." />
-          </Section>
+        <div className="grid grid-cols-1 gap-4">
           <Section title="Beds by department">
             {legacy.beds.length ? (
               <div className="table-wrap">
@@ -568,35 +603,68 @@ export function FrontDeskDashboard() {
         </div>
       )}
 
-      {/* Book appointment modal */}
+      {/* Book a check-up for a new caller */}
       <Modal
-        title="Book follow-up appointment"
+        title="Book a check-up for a new caller"
         open={bookOpen}
         onClose={() => setBookOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setBookOpen(false)}>Cancel</Button>
-            <Button variant="primary" loading={busy} disabled={!apptEnc || !apptAt || !apptLoc.trim()} onClick={bookAppointment}>
-              Book appointment
+            <Button variant="primary" loading={busy}
+                    disabled={caller.name.trim().length < 2 || caller.phone.replace(/\D/g, "").length < 10 || !caller.dept || !caller.at}
+                    onClick={bookAppointment}>
+              Book check-up
             </Button>
           </>
         }
       >
-        <Field label="Patient / stay">
-          <select value={apptEnc} onChange={(e) => setApptEnc(e.target.value)}>
-            <option value="">Choose patient…</option>
-            {s.consent_patients.map((p) => (
-              <option key={p.encounter_id} value={p.encounter_id}>
-                {p.patient_name} ({p.mrn}) · {p.department}
-              </option>
-            ))}
+        <p className="text-xs text-ink-2 m-0">
+          For people who phone the desk and are not yet patients. Existing patients' follow-up visits are booked by their care coordinator.
+        </p>
+        <div className="grid-2">
+          <Field label="Caller's full name">
+            <input value={caller.name} onChange={(e) => setCaller({ ...caller, name: e.target.value })} autoComplete="off" />
+          </Field>
+          <Field label="Mobile number" hint="Used to match existing patients and for the reminder call">
+            <input type="tel" value={caller.phone} onChange={(e) => setCaller({ ...caller, phone: e.target.value })} placeholder="10-digit mobile" />
+          </Field>
+          <Field label="Department">
+            <select value={caller.dept} onChange={(e) => setCaller({ ...caller, dept: e.target.value })}>
+              <option value="">Choose…</option>
+              {(depts.data ?? []).filter((d) => d.is_active).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Date & time">
+            <input type="datetime-local" value={caller.at} onChange={(e) => setCaller({ ...caller, at: e.target.value })} />
+          </Field>
+        </div>
+        <Field label="Visit type" hint="No symptoms or diagnoses here; the doctor records those at the visit">
+          <select value={caller.reason} onChange={(e) => setCaller({ ...caller, reason: e.target.value })}>
+            <option>General check-up</option>
+            <option>Diabetes check-up</option>
+            <option>Heart check-up</option>
+            <option>Specialist consultation</option>
           </select>
         </Field>
-        <Field label="Appointment date & time">
-          <input type="datetime-local" value={apptAt} onChange={(e) => setApptAt(e.target.value)} />
-        </Field>
-        <Field label="Clinic / location">
-          <input value={apptLoc} onChange={(e) => setApptLoc(e.target.value)} />
+      </Modal>
+
+      {/* Reschedule a caller's check-up */}
+      <Modal
+        title={rebook ? `Reschedule check-up for ${rebook.name}` : "Reschedule"}
+        open={!!rebook}
+        onClose={() => setRebook(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRebook(null)}>Cancel</Button>
+            <Button variant="primary" loading={busy} disabled={!rebook?.at} onClick={() => rebook && updateBooking(rebook.id, "reschedule", rebook.at)}>
+              Save new time
+            </Button>
+          </>
+        }
+      >
+        <Field label="New date & time">
+          <input type="datetime-local" value={rebook?.at ?? ""} onChange={(e) => rebook && setRebook({ ...rebook, at: e.target.value })} />
         </Field>
       </Modal>
 

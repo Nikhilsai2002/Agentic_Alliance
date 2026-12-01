@@ -1,13 +1,16 @@
 """Score an encounter and store the prediction with drivers, confidence and medication flags."""
 from __future__ import annotations
 
+import math
+
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.ml import predict
 from app.ml.features import RAW_COLUMNS, completeness
 from app.models import Encounter, RiskPrediction
-from app.services import bands, explain
+from app.services import abha, bands, explain, icd9
 
 STAGES = ("ADMISSION", "PRE_DISCHARGE", "POST_DISCHARGE_D7")
 
@@ -18,10 +21,36 @@ ADMISSION_COLUMNS = {
 }
 
 
-def raw_row(enc: Encounter, stage: str = "PRE_DISCHARGE") -> dict:
+MAX_STAY_DAYS = 14  # the training data's range for length of stay
+MAX_DIAGNOSES = 16
+
+
+def stay_days(enc: Encounter) -> int:
+    """Length of stay so far (or in total once discharged), in the model's 1-14 range."""
+    end = enc.discharged_at or clock.now()
+    days = math.ceil((end - enc.admitted_at).total_seconds() / 86400)
+    return min(MAX_STAY_DAYS, max(1, days))
+
+
+def derived_inputs(db: Session | None, enc: Encounter) -> dict:
+    """Inputs the front desk no longer enters, worked out from what the system knows.
+    Only used when the stored value is empty (imported/UCI rows keep their own)."""
+    out = {}
+    if enc.time_in_hospital is None:
+        out["time_in_hospital"] = stay_days(enc)
+    if enc.number_diagnoses is None:
+        found = {icd9.normalize(c) for c in (enc.diag_1, enc.diag_2, enc.diag_3) if c}
+        if db is not None:
+            found |= set(abha.condition_codes(db, enc.abha_consent_id))
+        out["number_diagnoses"] = min(MAX_DIAGNOSES, max(1, len(found)))
+    return out
+
+
+def raw_row(enc: Encounter, stage: str = "PRE_DISCHARGE", db: Session | None = None) -> dict:
     row = {c: getattr(enc, c) for c in RAW_COLUMNS}
     if stage == "ADMISSION":
-        row = {c: (v if c in ADMISSION_COLUMNS else None) for c, v in row.items()}
+        return {c: (v if c in ADMISSION_COLUMNS else None) for c, v in row.items()}
+    row.update(derived_inputs(db, enc))
     return row
 
 
@@ -29,7 +58,7 @@ def score_encounter(db: Session, enc: Encounter, stage: str = "PRE_DISCHARGE") -
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage}")
     model = predict.load()
-    row = raw_row(enc, stage)
+    row = raw_row(enc, stage, db)
     band_cfg = bands.current(db)
     scored = predict.score_raw([row], band_overrides=band_cfg)[0]
     exp = explain.explain(model.pipeline, model.metadata, row)

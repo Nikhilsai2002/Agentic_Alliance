@@ -60,6 +60,8 @@ export function PatientsPage() {
         subtitle={
           isAdmin
             ? "Hospital encounter directory with filters. Individual patient clinical records are restricted to care teams."
+            : user?.role === "coordinator"
+            ? "Patients in your department, most recently assigned first. Select a row to open the full patient record."
             : "Every encounter you can access, highest predicted risk first. Select a row to open the full patient record."
         }
         actions={user?.role === "front_desk" && <Link className="btn primary" to="/admissions/new">+ Admit patient</Link>}

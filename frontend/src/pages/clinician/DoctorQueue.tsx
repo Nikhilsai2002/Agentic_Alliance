@@ -161,40 +161,91 @@ function QueueTable({ rows, empty }: { rows: EncounterSummary[]; empty: string }
   );
 }
 
+const READINESS_OPTIONS: [string, string][] = [
+  ["", "All"],
+  ["NOT_ASSESSED", "Pending assessment"],
+  ["FIT_FOR_DISCHARGE", "Fit for discharge"],
+  ["DISCHARGE_POSTPONED,NOT_FIT_FOR_DISCHARGE", "Needs reassessment (postponed or not fit)"],
+  ["DISCHARGE_POSTPONED", "Discharge postponed"],
+  ["NOT_FIT_FOR_DISCHARGE", "Not fit for discharge"],
+];
+const PLAN_OPTIONS: [string, string][] = [
+  ["", "All"], ["PENDING", "Awaiting review"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["NONE", "No plan yet"],
+];
+const QUEUE_FILTERS = ["search", "encounter_status", "band", "readiness", "plan_status"] as const;
+
+/** "My patients": only the doctor's own patients, newest admission first. Filters live in
+ *  the URL so dashboard KPI cards can link to a filtered view. */
 export function DoctorQueue() {
   const [params, setParams] = useSearchParams();
-  const status = params.get("status") ?? "";
+  const get = (k: string) => params.get(k) ?? "";
+  const status = get("status");
+  const [search, setSearch] = useState(get("search"));
+  const qs = new URLSearchParams();
+  (["status", ...QUEUE_FILTERS] as const).forEach((k) => get(k) && qs.set(k, get(k)));
   const { data, error, loading, reload } = useApi<{ items: EncounterSummary[]; counts: Record<string, number> }>(
-    `/api/doctor/queue${status ? `?status=${status}` : ""}`,
+    `/api/doctor/queue${qs.toString() ? `?${qs}` : ""}`,
   );
+  function setFilter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
+  const active = QUEUE_FILTERS.filter((k) => get(k));
   return (
     <>
       <PageHeader
         title="My patients"
-        subtitle="Patients assigned to you. Open one to evaluate for discharge, review the AI-drafted plan, then approve or hold."
+        subtitle="Patients assigned to you, newest admission first. Open one to evaluate for discharge, review the plan, then approve or hold."
       />
       <div className="chip-row mb-3" role="group" aria-label="Filter by status" data-tour="doc-filters">
         {STATES.map(([k, l]) => (
-          <button
-            key={k}
-            className="chip"
-            aria-pressed={status === k}
-            onClick={() => setParams(k ? { status: k } : {}, { replace: true })}
-          >
+          <button key={k} className="chip" aria-pressed={status === k} onClick={() => setFilter("status", k)}>
             {l}
             {k && data?.counts ? ` (${data.counts[k] ?? 0})` : ""}
           </button>
         ))}
       </div>
-      {loading && !data ? (
-        <Loading />
-      ) : error ? (
-        <ErrorBox message={error} onRetry={reload} />
-      ) : (
-        <Section title={`${data!.items.length} patients`}>
-          <QueueTable rows={data!.items} empty="No patients in this view." />
-        </Section>
-      )}
+      <Section title={data ? `${data.items.length} patients` : "Patients"}
+               actions={active.length > 0 && (
+                 <button className="btn small" onClick={() => { setSearch(""); setParams(status ? { status } : {}, { replace: true }); }}>Clear filters</button>
+               )}>
+        <form className="filters" onSubmit={(e) => { e.preventDefault(); setFilter("search", search.trim()); }}>
+          <label className="field"><span>Search</span>
+            <input type="search" placeholder="Name, MRN or encounter" value={search}
+                   onChange={(e) => { setSearch(e.target.value); if (!e.target.value) setFilter("search", ""); }} />
+          </label>
+          <label className="field"><span>Status</span>
+            <select value={get("encounter_status")} onChange={(e) => setFilter("encounter_status", e.target.value)}>
+              <option value="">All</option><option value="ADMITTED">Admitted</option><option value="DISCHARGED">Discharged</option>
+            </select>
+          </label>
+          <label className="field"><span>Risk</span>
+            <select value={get("band")} onChange={(e) => setFilter("band", e.target.value)}>
+              <option value="">All</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option>
+            </select>
+          </label>
+          <label className="field"><span>Discharge readiness</span>
+            <select value={get("readiness")} onChange={(e) => setFilter("readiness", e.target.value)}>
+              {READINESS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>Plan</span>
+            <select value={get("plan_status")} onChange={(e) => setFilter("plan_status", e.target.value)}>
+              {PLAN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <button className="btn" type="submit">Search</button>
+        </form>
+        {loading && !data ? (
+          <Loading />
+        ) : error ? (
+          <ErrorBox message={error} onRetry={reload} />
+        ) : (
+          <QueueTable rows={data!.items} empty={active.length || status ? "No patients match these filters." : "No patients assigned to you yet."} />
+        )}
+      </Section>
     </>
   );
 }
@@ -303,7 +354,7 @@ export function DoctorDashboard() {
       key: "risk",
       header: "30d Risk",
       sortValue: (e) => e.risk?.probability ?? -1,
-      exportValue: (e) => (e.risk ? `${(e.risk.probability * 100).toFixed(1)}% (${e.risk.band})` : "Not scored"),
+      exportValue: (e) => (e.risk ? `${(e.risk.probability * 100).toFixed(1)}% (${e.risk.band})` : "Awaiting evaluation"),
       render: (e) => (
         <div>
           <RiskBadge band={e.risk?.band} probability={e.risk?.probability} />

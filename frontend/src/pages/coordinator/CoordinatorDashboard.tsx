@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Bar, BarChart as ReBarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, CalendarCheck2, CheckCircle2, ClipboardCheck, Clock, Users } from "lucide-react";
+import { AlertTriangle, CalendarCheck2, CheckCircle2, ClipboardCheck, Clock, MessageCircle, Users } from "lucide-react";
+import { RemindersDialog } from "../../components/RemindersDialog";
 import { useApi } from "../../api";
 import { useAuth } from "../../auth";
 import { DashboardToolbar } from "../../components/DashboardToolbar";
@@ -19,7 +20,8 @@ import {
 import { PageHeader, Section } from "../../components/ui";
 import { dateTime } from "../../format";
 import { useDashboardData } from "../../hooks/useDashboardData";
-import type { Department, Intervention, WorklistRow } from "../../types";
+import type { Department, EncounterSummary, Intervention, WorklistRow } from "../../types";
+import { IntakeTable } from "../frontdesk/FrontDeskDashboard";
 import { WorklistTable } from "./Worklist";
 import { HandoverTable, type HandoverRow } from "./Handovers";
 
@@ -66,6 +68,8 @@ export function CoordinatorDashboard() {
   const depts = useApi<Department[]>("/api/departments");
   const { data, error, loading, lastUpdated, reload } = useDashboardData<Dash>("/api/dashboard/coordinator", range, departmentId);
   const handovers = useApi<{ items: HandoverRow[] }>("/api/handovers");
+  const intake = useApi<{ scope: string; readmissions: EncounterSummary[]; unassigned: EncounterSummary[] }>("/api/dashboard/coordinator/intake");
+  const [remindersOpen, setRemindersOpen] = useState(false);
 
   if (loading && !data) return <DashboardSkeleton />;
   if (error || !data) return <ErrorState message={error ?? "No data"} onRetry={reload} />;
@@ -81,11 +85,17 @@ export function CoordinatorDashboard() {
 
   return (
     <div className="space-y-5">
+      <RemindersDialog open={remindersOpen} onClose={() => setRemindersOpen(false)} />
       <PageHeader
         title="Care coordination dashboard"
         subtitle={`Discharged patients with approved care plans (${data.scope}). You carry out doctor-approved plans and front-desk outreach; no clinical approvals.`}
         actions={
           <div className="flex items-center gap-2">
+            {user?.role === "coordinator" && (
+              <button type="button" className="btn small inline-flex items-center gap-1.5" onClick={() => setRemindersOpen(true)} data-tour="co-reminders">
+                <MessageCircle className="w-3.5 h-3.5" /> Send follow-up reminders
+              </button>
+            )}
             <Link className="btn small" to="/front-desk">Front desk intake</Link>
             <Link className="btn primary small" to="/worklist">Open worklist</Link>
           </div>
@@ -102,6 +112,7 @@ export function CoordinatorDashboard() {
         onRefresh={() => {
           reload();
           handovers.reload();
+          intake.reload();
         }}
       />
 
@@ -157,6 +168,19 @@ export function CoordinatorDashboard() {
           <DueList items={data.overdue} empty="Nothing overdue." />
         </Section>
       </div>
+
+      {intake.data && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Section title="Your 30-day readmissions" tour="co-readmissions">
+            <p className="muted" style={{ marginTop: 0 }}>Your patients who came back within 30 days of discharge ({intake.data.scope}).</p>
+            <IntakeTable rows={intake.data.readmissions} empty="None of your patients were readmitted in the last 30 days." />
+          </Section>
+          <Section title="Unassigned intake">
+            <p className="muted" style={{ marginTop: 0 }}>Admitted patients in your department still waiting for a care coordinator, or your patients without a doctor.</p>
+            <IntakeTable rows={intake.data.unassigned} empty="Every admitted patient has a coordinator and a doctor." />
+          </Section>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Section title="Due next">

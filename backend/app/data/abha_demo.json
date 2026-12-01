@@ -1,0 +1,75 @@
+{
+  "_note": "ABHA simulator directory. Synthetic people and records for demos only. Dates are days before 'now' so they stay inside the 12-month window whatever the demo clock says.",
+  "accounts": [
+    {
+      "abha_number": "91-1234-5678-9012",
+      "abha_address": "lakshmi.iyer@sbx",
+      "full_name": "Lakshmi Iyer",
+      "gender": "Female",
+      "year_of_birth": 1952,
+      "mobile": "9876500041",
+      "aadhaar": "234567890123",
+      "records": [
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 250, "facility": "Sundaram Multispeciality, Chennai", "title": "Inpatient stay: heart failure (6 days)", "codes": ["428.0", "250.02"]},
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 95, "facility": "Sundaram Multispeciality, Chennai", "title": "Inpatient stay: uncontrolled diabetes (4 days)", "codes": ["250.02", "401.9"]},
+        {"hi_type": "OPConsultation", "class": "EMER", "days_ago": 40, "facility": "City Emergency Care, Chennai", "title": "Emergency visit: chest pain, observed and sent home", "codes": ["786.50"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 300, "facility": "Adyar Diabetes Clinic", "title": "Diabetes review", "codes": ["250.00"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 180, "facility": "Adyar Diabetes Clinic", "title": "Diabetes and blood pressure review", "codes": ["250.00", "401.9"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 60, "facility": "Adyar Diabetes Clinic", "title": "Diabetes review after discharge", "codes": ["250.02"]},
+        {"hi_type": "DiagnosticReport", "class": null, "days_ago": 62, "facility": "Adyar Diabetes Clinic", "title": "HbA1c", "codes": [], "data": {"test": "HbA1c", "value": 8.6, "unit": "%"}},
+        {"hi_type": "Prescription", "class": null, "days_ago": 60, "facility": "Adyar Diabetes Clinic", "title": "Prescription", "codes": [], "data": {"medicines": ["Metformin", "Insulin glargine", "Furosemide", "Telmisartan"]}},
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 520, "facility": "Sundaram Multispeciality, Chennai", "title": "Inpatient stay: pneumonia (older than the consent period)", "codes": ["486"]}
+      ]
+    },
+    {
+      "abha_number": "91-2345-6789-0123",
+      "abha_address": "ramesh.kumar@sbx",
+      "full_name": "Ramesh Kumar",
+      "gender": "Male",
+      "year_of_birth": 1958,
+      "mobile": "9876500052",
+      "aadhaar": "345678901234",
+      "records": [
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 140, "facility": "Govt. General Hospital, Patna", "title": "Inpatient stay: COPD exacerbation (5 days)", "codes": ["491.21", "250.00"]},
+        {"hi_type": "OPConsultation", "class": "EMER", "days_ago": 200, "facility": "Govt. General Hospital, Patna", "title": "Emergency visit: pneumonia", "codes": ["486"]},
+        {"hi_type": "OPConsultation", "class": "EMER", "days_ago": 30, "facility": "Govt. General Hospital, Patna", "title": "Emergency visit: breathlessness", "codes": ["491.21"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 90, "facility": "PHC Kankarbagh", "title": "Chest clinic review", "codes": ["491.21"]},
+        {"hi_type": "DiagnosticReport", "class": null, "days_ago": 92, "facility": "PHC Kankarbagh", "title": "HbA1c", "codes": [], "data": {"test": "HbA1c", "value": 7.4, "unit": "%"}},
+        {"hi_type": "Prescription", "class": null, "days_ago": 90, "facility": "PHC Kankarbagh", "title": "Prescription", "codes": [], "data": {"medicines": ["Tiotropium inhaler", "Salbutamol inhaler", "Metformin"]}}
+      ]
+    },
+    {
+      "abha_number": "91-3456-7890-1234",
+      "abha_address": "fatima.begum@sbx",
+      "full_name": "Fatima Begum",
+      "gender": "Female",
+      "year_of_birth": 1965,
+      "mobile": "9876500063",
+      "aadhaar": "456789012345",
+      "records": [
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 330, "facility": "Charminar Family Clinic, Hyderabad", "title": "Diabetes review", "codes": ["250.00"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 150, "facility": "Charminar Family Clinic, Hyderabad", "title": "Diabetes review", "codes": ["250.00"]},
+        {"hi_type": "DiagnosticReport", "class": null, "days_ago": 150, "facility": "Charminar Family Clinic, Hyderabad", "title": "HbA1c", "codes": [], "data": {"test": "HbA1c", "value": 6.8, "unit": "%"}},
+        {"hi_type": "Prescription", "class": null, "days_ago": 150, "facility": "Charminar Family Clinic, Hyderabad", "title": "Prescription", "codes": [], "data": {"medicines": ["Metformin"]}}
+      ]
+    },
+    {
+      "abha_number": "91-4567-8901-2345",
+      "abha_address": "arjun.reddy@sbx",
+      "full_name": "Arjun Reddy",
+      "gender": "Male",
+      "year_of_birth": 1949,
+      "mobile": "9876500074",
+      "aadhaar": "567890123456",
+      "records": [
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 300, "facility": "Nizam's Institute, Hyderabad", "title": "Inpatient stay: stroke (9 days)", "codes": ["434.91", "401.9"]},
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 170, "facility": "Nizam's Institute, Hyderabad", "title": "Inpatient stay: atrial fibrillation (3 days)", "codes": ["427.31"]},
+        {"hi_type": "DischargeSummary", "class": "IMP", "days_ago": 45, "facility": "Nizam's Institute, Hyderabad", "title": "Inpatient stay: acute kidney injury (7 days)", "codes": ["584.9", "250.40"]},
+        {"hi_type": "OPConsultation", "class": "EMER", "days_ago": 20, "facility": "Apollo Emergency, Hyderabad", "title": "Emergency visit: fall at home", "codes": ["E888.9"]},
+        {"hi_type": "OPConsultation", "class": "AMB", "days_ago": 120, "facility": "Nizam's Institute, Hyderabad", "title": "Neurology follow-up", "codes": ["438.20"]},
+        {"hi_type": "DiagnosticReport", "class": null, "days_ago": 46, "facility": "Nizam's Institute, Hyderabad", "title": "HbA1c", "codes": [], "data": {"test": "HbA1c", "value": 9.1, "unit": "%"}},
+        {"hi_type": "Prescription", "class": null, "days_ago": 44, "facility": "Nizam's Institute, Hyderabad", "title": "Prescription", "codes": [], "data": {"medicines": ["Apixaban", "Atorvastatin", "Insulin glargine", "Amlodipine", "Metoprolol"]}}
+      ]
+    }
+  ]
+}

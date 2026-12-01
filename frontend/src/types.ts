@@ -146,6 +146,13 @@ export interface FollowUp {
 
 export interface ReadinessItem { item_key: string; label: string; status: string; owner_role: string; note: string | null; done_at: string | null; done_by: string | null }
 
+/** The stay this one readmits (`of`) and the stay that later readmitted it (`as`). */
+export interface ReadmissionLink {
+  window: { open: boolean; day: number | null; awaiting_patient?: string[] };
+  of: { id: number; encounter_code: string; discharged_at: string | null; day_after_discharge: number | null } | null;
+  as: { id: number; encounter_code: string; status: string; admitted_at: string; day_after_discharge: number | null } | null;
+}
+
 export interface EncounterDetail extends EncounterSummary {
   demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean };
   medical_history: {
@@ -155,7 +162,7 @@ export interface EncounterDetail extends EncounterSummary {
     num_medications: number | null;
     medication_change: string | null;
     diabetes_medication: string | null;
-    prior_year_visits: { inpatient: number | null; emergency: number | null; outpatient: number | null };
+    prior_year_visits: { inpatient: number | null; emergency: number | null; outpatient: number | null; from_abha?: boolean };
     labs: { hba1c: string; glucose_serum: string; lab_procedures: number | null; procedures: number | null };
     source: string;
   };
@@ -167,12 +174,18 @@ export interface EncounterDetail extends EncounterSummary {
     label: string;
   }) | null;
   prediction_history: RiskBrief[];
+  evaluated_at: string | null;
+  evaluated_by: string | null;
+  care_coordinator: { id: number; full_name: string; username: string; email: string; is_active: boolean; department: string } | null;
+  readmission_link?: ReadmissionLink;
   explanation: { label: string; scope_note: string; increases: Driver[]; decreases: Driver[] } | null;
   plan: Plan | null;
   plan_history: { id: number; version: number; status: string; created_at: string }[];
   reviews: { id: number; status: string; reason_code: string | null; comment: string | null; reviewer: string | null; decided_at: string }[];
   readiness_items: ReadinessItem[];
   handover_pending: boolean;
+  /** Approved care activities not yet scheduled, done or cancelled (blocks discharge). */
+  activities_to_set_up: number;
   follow_ups: FollowUp[];
   escalations: Escalation[];
   outcome: { status: string; verified_by: string | null; verified_at: string | null; is_simulated: boolean } | null;
@@ -190,6 +203,8 @@ export interface EncounterDetail extends EncounterSummary {
 
 export interface WorklistRow extends EncounterSummary {
   next_due: string | null;
+  next_activity?: string | null;
+  activities?: string[];
   next_due_hours: number | null;
   pending_tasks: number;
   overdue_tasks: number;
@@ -215,6 +230,7 @@ export interface Department {
 /** Front Desk view of a patient record (no risk or clinical plan). */
 export interface FrontDeskRecord extends EncounterSummary {
   view: "front_desk";
+  readmission_link?: ReadmissionLink;
   demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean; aadhaar: string | null };
   encounters: { id: number; encounter_code: string | null; department: string; status: string; admitted_at: string; discharged_at: string | null; is_readmission: boolean; current: boolean }[];
   reports: Report[];

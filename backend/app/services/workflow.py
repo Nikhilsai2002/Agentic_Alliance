@@ -49,7 +49,9 @@ REJECT_REASONS = {"already_arranged", "patient_declined", "clinical_judgement", 
 
 # Coordinator transitions (PRD: Assigned -> In progress -> Completed; terminal Cancelled)
 COORDINATOR_TRANSITIONS = {
-    IS.APPROVED: {IS.ASSIGNED, IS.CANCELLED},
+    # Before discharge the coordinator sets up each approved activity: schedule it, mark an
+    # in-hospital item (e.g. medication reconciliation) done, or cancel it with a reason.
+    IS.APPROVED: {IS.ASSIGNED, IS.CANCELLED, IS.COMPLETED},
     IS.ASSIGNED: {IS.IN_PROGRESS, IS.COMPLETED, IS.CANCELLED},
     IS.IN_PROGRESS: {IS.COMPLETED, IS.CANCELLED},
     IS.ESCALATED: {IS.IN_PROGRESS, IS.COMPLETED},
@@ -84,7 +86,16 @@ def display_status(iv: Intervention, now: dt.datetime | None = None) -> str:
     return "OVERDUE" if is_overdue(iv, now) else iv.status.value
 
 
+def is_evaluated(enc: Encounter | None) -> bool:
+    """Risk (score, band, drivers) exists for the rest of the app only once the doctor has
+    selected "Evaluate for discharge": admission work-up and tests come first."""
+    return bool(enc and enc.evaluated_at)
+
+
 def latest_prediction(db: Session, enc_id: int) -> RiskPrediction | None:
+    """The risk shown anywhere in the app: None until the doctor has evaluated the stay."""
+    if not is_evaluated(db.get(Encounter, enc_id)):
+        return None
     return db.scalar(select(RiskPrediction).where(
         RiskPrediction.encounter_id == enc_id, RiskPrediction.is_latest.is_(True)))
 
@@ -94,9 +105,16 @@ def current_plan(db: Session, enc_id: int) -> CarePlan | None:
         CarePlan.encounter_id == enc_id, CarePlan.is_current.is_(True)))
 
 
+# The patient-facing close-out steps always end the plan, in this order: education on warning
+# signs and medicines second to last, appointment confirmation last.
+CLOSING_STEPS = ("patient_education", "appointment_confirmation")
+
+
 def plan_interventions(db: Session, plan_id: int) -> list[Intervention]:
-    return list(db.scalars(select(Intervention).where(Intervention.plan_id == plan_id)
-                           .order_by(Intervention.id)))
+    ivs = db.scalars(select(Intervention).where(Intervention.plan_id == plan_id)
+                     .order_by(Intervention.id))
+    return sorted(ivs, key=lambda iv: (CLOSING_STEPS.index(iv.intervention_type) + 1
+                                       if iv.intervention_type in CLOSING_STEPS else 0))
 
 
 def _snapshot(ivs: list[Intervention]) -> list[dict]:
@@ -245,8 +263,23 @@ def approve_plan(db: Session, plan: CarePlan, user: User, comment: str | None) -
     _review(db, plan, user, ReviewStatus.APPROVED, comment=comment)
     audit_chain.record(db, user, "plan.approve", "care_plan", plan.id,
                        {"encounter_id": plan.encounter_id, "comment": comment})
+    ensure_guide(db, plan)
     activate_if_ready(db, db.get(Encounter, plan.encounter_id), user)
     return plan
+
+
+def ensure_guide(db: Session, plan: CarePlan) -> bool:
+    """Every approved plan carries plain-language discharge instructions for the patient:
+    when none was drafted (AI off, or a plan approved outside Evaluate), the standard
+    template is used. Returns True when a guide was added."""
+    if plan.guide_text:
+        return False
+    from app.services.evaluation import fallback_guide  # local: evaluation imports workflow
+    ivs = [iv for iv in plan_interventions(db, plan.id)
+           if iv.status not in (IS.CANCELLED, IS.REJECTED)]
+    plan.guide_text = fallback_guide(db.get(Encounter, plan.encounter_id), ivs)
+    plan.guide_language, plan.guide_ai_drafted = "en", False
+    return True
 
 
 def reject_plan(db: Session, plan: CarePlan, user: User, reason_code: str,
@@ -304,6 +337,7 @@ def modify_plan(db: Session, plan: CarePlan, user: User, actions: list[dict],
     plan.actions_json = after
     plan.clinician_id, plan.clinician_comments, plan.approved_at = user.id, comment, clock.now()
     _review(db, plan, user, ReviewStatus.MODIFIED, comment=comment)
+    ensure_guide(db, plan)
     diff = plan_diff(before, after)
     audit_chain.record(db, user, "plan.modify", "care_plan", plan.id,
                        {"encounter_id": plan.encounter_id, "diff": diff, "comment": comment})
@@ -336,6 +370,10 @@ def discharge(db: Session, enc: Encounter, user: User) -> Encounter:
                           "Approve the care plan first (Discharge review → Approve discharge)")
     enc.status = EncounterStatus.DISCHARGED
     enc.discharged_at = clock.now()
+    # Record the stay's derived inputs (length of stay, diagnoses) now that they are final
+    from app.services import scoring  # noqa: PLC0415 - scoring imports this module's peers
+    for k, v in scoring.derived_inputs(db, enc).items():
+        setattr(enc, k, v)
     if not db.scalar(select(Outcome).where(Outcome.encounter_id == enc.id)):
         db.add(Outcome(encounter_id=enc.id, status=OutcomeStatus.UNKNOWN,
                        is_simulated=enc.is_synthetic))
@@ -423,6 +461,7 @@ def hand_over(db: Session, enc: Encounter, user: User) -> User | None:
     coord = pick_coordinator(db, enc)
     if coord and not enc.assigned_coordinator_id:
         enc.assigned_coordinator_id = coord.id
+        enc.coordinator_assigned_at = clock.now()
     open_items = open_mandatory_items(db, enc, "coordinator")
     title = (f"Discharge approved by {user.full_name}: complete the discharge checklist "
              f"({len(open_items)} items) for {enc.patient.full_name} ({enc.encounter_code})")
@@ -438,13 +477,30 @@ def hand_over(db: Session, enc: Encounter, user: User) -> User | None:
     return coord
 
 
+def activities_to_set_up(db: Session, enc: Encounter) -> list[Intervention]:
+    """Approved care activities the coordinator has not yet scheduled, completed or
+    cancelled. Every one must be set up before the patient can be discharged."""
+    plan = current_plan(db, enc.id)
+    if not plan:
+        return []
+    return [iv for iv in plan_interventions(db, plan.id)
+            if iv.status in ACTIVE_STATUSES and iv.scheduled_for is None]
+
+
 def confirm_discharge(db: Session, enc: Encounter, user: User, reason: str | None) -> Encounter:
-    """Coordinator: after their checklist items, discharge and start the follow-up plan."""
+    """Coordinator: after setting up every care activity and their checklist items,
+    discharge and start the follow-up plan."""
     if enc.status != EncounterStatus.ADMITTED:
         raise bad_request("already_discharged", "Encounter already discharged", 409)
     if not handover_pending(db, enc):
         raise bad_request("awaiting_doctor",
                           "The doctor has not approved discharge for this patient")
+    pending = activities_to_set_up(db, enc)
+    if pending:
+        names = ", ".join(iv.description for iv in pending)
+        raise bad_request("activities_not_set_up",
+                          f"Set up every care activity before discharge: schedule it, mark it "
+                          f"done or cancel it with a reason. Still to set up: {names}")
     reason = (reason or "").strip() or None
     open_items = open_mandatory_items(db, enc, "coordinator")
     if open_items and not reason:
@@ -472,9 +528,21 @@ def hold_discharge(db: Session, enc: Encounter, user: User, readiness: Readiness
 
 def schedule_intervention(db: Session, iv: Intervention, when: dt.datetime, user: User,
                           comment: str | None) -> Intervention:
-    """Pending -> Scheduled (a call/visit booked for a time)."""
-    if iv.status not in (IS.ASSIGNED, IS.IN_PROGRESS, IS.ESCALATED):
+    """Pending -> Scheduled (a call/visit booked for a time). Before discharge (handover) the
+    booked time becomes the activity's due time and the coordinator owns it."""
+    if iv.status not in (IS.APPROVED, IS.ASSIGNED, IS.IN_PROGRESS, IS.ESCALATED):
         raise bad_request("invalid_transition", "Only pending activities can be scheduled", 409)
+    enc = db.get(Encounter, iv.encounter_id)
+    if enc.status == EncounterStatus.ADMITTED:
+        if not handover_pending(db, enc):
+            raise bad_request("awaiting_doctor",
+                              "Activities are set up after the doctor approves discharge", 409)
+        if when <= clock.now():
+            raise bad_request("past_time", "Choose a date and time in the future")
+        iv.due_at = when
+        if not iv.assigned_coordinator_id:
+            coord = user if user.role == Role.COORDINATOR else pick_coordinator(db, enc)
+            iv.assigned_coordinator_id = coord.id if coord else None
     iv.status, iv.scheduled_for, iv.updated_at = IS.IN_PROGRESS, when, clock.now()
     if comment:
         iv.coordinator_comments = comment
@@ -499,6 +567,9 @@ def change_intervention_status(db: Session, iv: Intervention, new: IS, user: Use
         iv.coordinator_comments = comment
     if new == IS.COMPLETED:
         iv.completed_at = clock.now()
+    if before == IS.APPROVED.value and not iv.assigned_coordinator_id and \
+            user.role == Role.COORDINATOR:
+        iv.assigned_coordinator_id = user.id  # set up during the discharge handover
     audit_chain.record(db, user, "intervention.status", "intervention", iv.id, {
         "encounter_id": iv.encounter_id, "before": before, "after": new.value,
         "comment": comment})

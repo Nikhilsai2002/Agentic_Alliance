@@ -25,11 +25,12 @@ export function tourSteps(role: Role, name: string): TourStep[] {
       ];
     case "front_desk":
       return [
-        { route: "/front-desk", title: `Welcome, ${first}`, body: "You keep patient intake flowing: register patients, open admissions, attach lab reports and route each patient to a doctor and a care coordinator." },
-        { route: "/front-desk", target: "kpis", title: "Your shift at a glance", body: "Admissions today, patients waiting for a doctor, readmissions and reports. Select a card to open the list." },
+        { route: "/front-desk", title: `Welcome, ${first}`, body: "You keep patient intake flowing: register patients, link their ABHA, open admissions, route each patient to a doctor and a care coordinator, and book check-ups for new callers." },
+        { route: "/front-desk", target: "kpis", title: "Your shift at a glance", body: "Registrations today, patients waiting for a doctor, and the check-ups you booked. Select a card to open the list." },
+        { route: "/front-desk", target: "fd-calls", title: "Today's calls", body: "Reminder calls for check-ups you booked, and rescue calls for callers who missed one. Admitted patients are called by their care coordinator." },
         { route: "/admissions/new", target: "fd-find", title: "Find or register", body: "Search for a returning patient first. If they were discharged in the last 30 days you'll see a red readmission alert: admitting them closes the loop on their last stay and flags them high priority." },
         { route: "/admissions/new", target: "fd-routing", title: "Route the patient", body: "Choose the department, ward and bed, then the attending doctor (required) and a care coordinator. The doctor is notified straight away." },
-        { route: "/patients", target: "patient-filters", title: "Patients and reports", body: "Open any patient to upload lab PDFs and clinical notes (they are indexed for the doctor), update ward, bed or contact details, or reassign the doctor. You can also import a CSV." },
+        { route: "/patients", target: "patient-filters", title: "Patients and reports", body: "Open any patient to see their ABHA reports, update ward, bed or contact details, or reassign the doctor. Lab reports and clinical notes are uploaded by the care coordinator. You can also import a CSV." },
         guideStep,
         { title: "You're ready", body: "Start with + Admit patient." },
       ];
@@ -37,7 +38,7 @@ export function tourSteps(role: Role, name: string): TourStep[] {
       return [
         { route: "/doctor", title: `Welcome, ${first}`, body: "You decide discharge. For each assigned patient, select Evaluate for discharge: the model scores 30-day readmission risk and explains it, and the AI drafts a care plan and discharge guide from hospital guidelines. You edit, then approve or hold." },
         { route: "/doctor", target: "kpis", title: "Your patients at a glance", body: "Awaiting evaluation, ready for your decision, held, approved, readmissions and escalations. Select a card to filter your list." },
-        { route: "/doctor/queue", target: "doc-filters", title: "My patients", body: "Filter by status. 30-day readmissions are flagged and listed first. Open a patient to reach their Discharge review." },
+        { route: "/doctor/queue", target: "doc-filters", title: "My patients", body: "Only the patients assigned to you, newest admission first. Search by name or MRN, filter by status, risk, readiness or plan. 30-day readmissions are flagged. Open a patient to reach their Discharge review." },
         { route: "/doctor/queue", title: "Discharge review", body: "In a patient's Discharge review: Evaluate, check the risk score and drivers (+ points raise the score), read the AI summary of uploaded reports and the guidelines it cited, tick or untick plan actions, edit the guide, then Approve discharge & care plan or Hold discharge with a reason." },
         { route: "/escalations", target: "escalation-filters", title: "Escalations", body: "Concerns raised after discharge. Acknowledge, then record your assessment. The patient's words are always kept." },
         guideStep,
@@ -47,6 +48,7 @@ export function tourSteps(role: Role, name: string): TourStep[] {
       return [
         { route: "/coordinator", title: `Welcome, ${first}`, body: "You carry out doctor-approved plans after discharge: deliver the discharge guide, make the calls and visits, and flag anyone who is getting worse." },
         { route: "/coordinator", target: "kpis", title: "Your work at a glance", body: "Pending, overdue and completed activities, and escalated cases. Select a card to open the worklist with that filter." },
+        { route: "/coordinator", target: "co-readmissions", title: "Readmissions and intake", body: "Your patients readmitted within 30 days, and admitted patients in your department still waiting for a coordinator. Upload their lab reports and clinical notes from the patient's Reports tab." },
         { route: "/worklist", target: "worklist", title: "Risk-prioritised worklist", body: "Highest predicted risk first. Red marks anything overdue, escalated or due within 24 hours. Open a patient to work their plan." },
         { route: "/worklist", title: "Discharge packet and tasks", body: "On a patient's page: print or send the approved guide (SMS/WhatsApp are simulated), translate it if allowed, then move each task Pending → Scheduled → Completed. Record calls and tick Escalate if the patient reports a worrying symptom." },
         { route: "/escalations", target: "escalation-filters", title: "Escalation status", body: "Follow each escalation from Open to Under review to Resolved." },

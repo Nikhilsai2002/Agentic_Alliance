@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.db import get_db
 from app.models import (
     AuditLog,
@@ -422,6 +423,7 @@ async def import_csv(file: UploadFile = File(...), score: bool = Query(False),
         enc = Encounter(patient_id=p.id, department_id=clean["_dept"].id, is_synthetic=synthetic,
                         attending_clinician_id=doc.id if doc else None,
                         assigned_coordinator_id=coord.id if coord else None,
+                        coordinator_assigned_at=clock.now() if coord else None,
                         ward=ward, bed_number=bed,
                         **{c: (clean.get(c) or None) for c in
                            ["age", "gender", "diag_1", "diag_2", "diag_3", "max_glu_serum",

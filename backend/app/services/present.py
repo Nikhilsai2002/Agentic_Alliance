@@ -62,7 +62,11 @@ def risk_brief(pred: RiskPrediction | None) -> dict | None:
 
 
 def length_of_stay(enc: Encounter) -> int | None:
-    return enc.time_in_hospital
+    if enc.time_in_hospital is not None:
+        return enc.time_in_hospital
+    from app.services import scoring  # noqa: PLC0415 - avoid an import cycle
+
+    return scoring.stay_days(enc)  # so far, for a patient still in hospital
 
 
 def doctor_status(enc: Encounter, plan: CarePlan | None) -> str:
@@ -90,6 +94,8 @@ def encounter_summary(db: Session, enc: Encounter) -> dict:
         "attending_id": enc.attending_clinician_id,
         "coordinator": user_name(db, enc.assigned_coordinator_id),
         "coordinator_id": enc.assigned_coordinator_id,
+        "coordinator_assigned_at": iso(enc.coordinator_assigned_at or (
+            enc.admitted_at if enc.assigned_coordinator_id else None)),
         "is_readmission": enc.is_readmission, "high_priority": enc.high_priority,
         "readmission_of_id": enc.readmission_of_id,
         "evaluated_at": iso(enc.evaluated_at),
@@ -192,11 +198,15 @@ def medical_history(enc: Encounter) -> dict:
         "medication_change": enc.change, "diabetes_medication": enc.diabetesMed,
         "prior_year_visits": {"inpatient": enc.number_inpatient,
                               "emergency": enc.number_emergency,
-                              "outpatient": enc.number_outpatient},
+                              "outpatient": enc.number_outpatient,
+                              "from_abha": bool(enc.abha_consent_id)},
         "labs": {"hba1c": enc.A1Cresult or "not measured",
                  "glucose_serum": enc.max_glu_serum or "not measured",
                  "lab_procedures": enc.num_lab_procedures, "procedures": enc.num_procedures},
-        "source": "UCI Diabetes 130-US Hospitals record attached to a synthetic patient",
+        "source": ("UCI Diabetes 130-US Hospitals record attached to a synthetic patient"
+                   if enc.source_encounter_ref else
+                   "Entered at admission" + (" with past-year visits from ABHA records"
+                                             if enc.abha_consent_id else "")),
     }
 
 
@@ -216,7 +226,7 @@ def discharge_summary(db: Session, enc: Encounter) -> dict:
         "guide_approved": bool(approved and plan.guide_text),
         "translations": (plan.translations_json or {}) if plan else {},
         "sections": {
-            "your_stay": f"You stayed in hospital for {enc.time_in_hospital or '?'} days "
+            "your_stay": f"You stayed in hospital for {length_of_stay(enc)} days "
                          f"({enc.department.name}). Main reason: {group} condition.",
             "your_medicines": ("Your medicines were changed during this stay. Use the new "
                                "schedule your care team gave you, and ask if anything is unclear."
@@ -229,6 +239,32 @@ def discharge_summary(db: Session, enc: Encounter) -> dict:
         },
         "medication_flags": [f["text"] for f in (pred.medication_flags_json or [])] if pred else [],
         "language": "en",
+    }
+
+
+def readmission_link(db: Session, enc: Encounter) -> dict:
+    """The stay this one readmits (`of`) and the stay that readmitted it (`as`)."""
+    prev = db.get(Encounter, enc.readmission_of_id) if enc.readmission_of_id else None
+    nxt = db.scalar(select(Encounter).where(Encounter.readmission_of_id == enc.id)
+                    .order_by(Encounter.id.desc()).limit(1))
+
+    def day(a, b) -> int | None:
+        return int((b - a).total_seconds() // 86400) + 1 if a and b else None
+    from app.services import readmission  # local: readmission imports workflow/beds
+    c = readmission.check(db, enc) if enc.status == EncounterStatus.DISCHARGED else None
+    return {
+        # Server-side window (the Time Machine may move "now"): may this stay be readmitted?
+        "window": {"open": bool(c and not c.problem), "day": c.day if c else None,
+                   # closing steps still to complete before the coordinator may readmit
+                   "awaiting_patient": readmission.awaiting_patient(db, enc) if c else []},
+        "of": None if not prev else {
+            "id": prev.id, "encounter_code": prev.encounter_code,
+            "discharged_at": iso(prev.discharged_at),
+            "day_after_discharge": day(prev.discharged_at, enc.admitted_at)},
+        "as": None if not nxt else {
+            "id": nxt.id, "encounter_code": nxt.encounter_code, "status": nxt.status.value,
+            "admitted_at": iso(nxt.admitted_at),
+            "day_after_discharge": day(enc.discharged_at, nxt.admitted_at)},
     }
 
 
@@ -251,6 +287,7 @@ def front_desk_detail(db: Session, enc: Encounter) -> dict:
     return {
         **summary,
         "view": "front_desk",
+        "readmission_link": readmission_link(db, enc),
         "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
                          "age_band": p.age_band, "preferred_language": p.preferred_language,
                          "phone": p.phone_e164, "is_synthetic": p.is_synthetic,
@@ -280,7 +317,8 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
     outcome = db.scalar(select(Outcome).where(Outcome.encounter_id == enc.id))
     items = workflow.ensure_readiness_items(db, enc)
     preds = list(db.scalars(select(RiskPrediction).where(RiskPrediction.encounter_id == enc.id)
-                            .order_by(RiskPrediction.id)))
+                            .order_by(RiskPrediction.id))) if workflow.is_evaluated(enc) else []
+    coord = db.get(User, enc.assigned_coordinator_id) if enc.assigned_coordinator_id else None
     return {
         **encounter_summary(db, enc),
         "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
@@ -300,6 +338,13 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
                      "Bands are prototype settings, not clinically validated.",
         },
         "prediction_history": [risk_brief(x) for x in preds],
+        "evaluated_at": iso(enc.evaluated_at),
+        "evaluated_by": user_name(db, enc.evaluated_by),
+        "readmission_link": readmission_link(db, enc),
+        "care_coordinator": None if not coord else {
+            "id": coord.id, "full_name": coord.full_name, "username": coord.username,
+            "email": coord.email, "is_active": coord.is_active,
+            "department": coord.department.name if coord.department else "All departments"},
         "explanation": None if not pred else {
             "label": PATH_LABEL if pred.explainer == "path" else "SHAP (TreeExplainer)",
             "scope_note": SCOPE_NOTE,
@@ -318,6 +363,8 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
                              "note": i.note, "done_at": iso(i.done_at),
                              "done_by": user_name(db, i.done_by)} for i in items],
         "handover_pending": workflow.handover_pending(db, enc),
+        "activities_to_set_up": len(workflow.activities_to_set_up(db, enc))
+        if enc.status == EncounterStatus.ADMITTED else 0,
         "follow_ups": [follow_up_out(db, r) for r in db.scalars(
             select(FollowUpRecord).where(FollowUpRecord.encounter_id == enc.id)
             .order_by(FollowUpRecord.id.desc()))],

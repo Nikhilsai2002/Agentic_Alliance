@@ -17,7 +17,10 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   if (!plan || !["APPROVED", "MODIFIED"].includes(plan.status) || !plan.guide_text) {
-    return <Section title="Discharge packet"><p className="muted">Available once the doctor approves the discharge.</p></Section>;
+    const approved = !!plan && ["APPROVED", "MODIFIED"].includes(plan.status);
+    return <Section title="Discharge packet"><p className="muted">{approved
+      ? "The doctor approved the plan without a plain-language discharge guide, so there is nothing to translate or send. Ask the doctor to add one in Discharge review."
+      : "Available once the doctor approves the discharge."}</p></Section>;
   }
   const translation = lang === "en" ? null : plan.translations[lang];
   const text = lang === "en" ? plan.guide_text : translation?.text;
@@ -26,7 +29,7 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
     setBusy(true);
     try {
       await post(`/api/care-plans/${plan!.id}/translate`, { language: lang });
-      toast("ok", "Translated. Ask a fluent speaker to check it before sending.");
+      toast("ok", "Translated.");
       reload();
     } catch (e) {
       toast("error", errorText(e));
@@ -53,7 +56,7 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
       <style>body{font-family:system-ui,"Noto Sans Devanagari",sans-serif;max-width:680px;margin:32px auto;color:#334155;line-height:1.6}
       h1{color:#047857;font-size:22px}pre{white-space:pre-wrap;font:inherit;font-size:16px}.m{color:#64748b;font-size:12px}</style></head>
       <body><h1>Your discharge guide</h1><p><strong>${esc(d.patient.full_name)}</strong> · ${esc(d.encounter_code ?? "")} · ${esc(d.department.name)}</p>
-      <pre>${esc(text ?? "")}</pre>${translation ? '<p class="m">Machine translation; checked by care team before use.</p>' : ""}
+      <pre>${esc(text ?? "")}</pre>
       <p class="m">CareGuard AI · Decision-support prototype</p></body></html>`);
     w.document.close();
     w.focus();
@@ -78,7 +81,6 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
         <button className="btn" disabled={busy || !text} onClick={() => send("sms")}>Send SMS</button>
         <button className="btn primary" disabled={busy || !text} onClick={() => send("whatsapp")}>Send WhatsApp</button>
       </div>
-      {translation && <p className="notice warn">Machine translation ({translation.model}). Have a fluent speaker check it before relying on it.</p>}
       {text ? <pre className="report-text" style={{ whiteSpace: "pre-wrap" }} lang={lang}>{text}</pre> : <p className="muted">Not translated into this language yet.</p>}
       {sent && (
         <div className="phone" aria-label="Simulated phone">

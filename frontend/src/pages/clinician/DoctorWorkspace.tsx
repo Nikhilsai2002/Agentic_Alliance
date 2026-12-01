@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { errorText, post, useApi } from "../../api";
+import { errorText, post } from "../../api";
 import { Dialog, Field, RiskBadge, Section, StatusChip, useToast } from "../../components/ui";
 import { dateTime, pct } from "../../format";
 import type { EncounterDetail, Intervention } from "../../types";
 import { DischargeChecklist } from "../../components/checklist";
 
 interface Row { id?: number; keep: boolean; description: string; due_offset_days: number; rationale?: string | null; custom?: boolean }
-interface Features { features: Record<string, boolean>; model: string | null }
 
 const STATUS_TEXT: Record<string, string> = {
   AWAITING_EVALUATION: "Not evaluated yet", READY_FOR_REVIEW: "Evaluated: ready for your decision",
@@ -17,9 +16,7 @@ const STATUS_TEXT: Record<string, string> = {
 /** Doctor: Evaluate for discharge (ML + governed AI) → review drivers, plan and guide → Approve or Hold. */
 export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; reload: () => void; canAct: boolean }) {
   const toast = useToast();
-  const ai = useApi<Features>("/api/ai/features");
   const [busy, setBusy] = useState(false);
-  const [lastRun, setLastRun] = useState<{ ai_used: boolean; ai_error: string | null } | null>(null);
   const plan = d.plan;
   const pending = !!plan && plan.status === "PENDING";
   const [rows, setRows] = useState<Row[]>([]);
@@ -41,15 +38,13 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
   // The doctor answers only for the doctor's items; the coordinator's come after handover
   const openItems = d.readiness_items.filter((i) => i.owner_role === "clinician" && i.status !== "DONE" && i.status !== "NA");
   const kept = rows.filter((r) => r.keep && r.description.trim());
-  const aiOn = ai.data && Object.values(ai.data.features).some(Boolean);
   const drivers = useMemo(() => [...(d.explanation?.increases ?? []).slice(0, 5), ...(d.explanation?.decreases ?? []).slice(0, 2)], [d.explanation]);
 
   async function evaluate() {
     setBusy(true);
     try {
-      const r = await post<{ ai_used: boolean; ai_error: string | null }>(`/api/encounters/${d.id}/evaluate`);
-      setLastRun(r);
-      toast("ok", r.ai_used ? "Evaluated: risk scored and plan drafted with AI" : "Evaluated: risk scored; plan from rules (AI not used)");
+      await post(`/api/encounters/${d.id}/evaluate`);
+      toast("ok", "Evaluated: risk scored and care plan drafted");
       reload();
     } catch (e) {
       toast("error", errorText(e));
@@ -102,8 +97,7 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
       {canAct && admitted && (
         <Section title="Evaluate for discharge" tour="doc-evaluate" actions={
           <button className="btn primary" disabled={busy} onClick={evaluate}>{busy ? "Evaluating…" : d.evaluated_at ? "Re-evaluate" : "Evaluate for discharge"}</button>}>
-          <p className="muted">Runs the readmission model and its explanation{aiOn ? `, then drafts the care plan and discharge guide with AI (${ai.data?.model}) using the hospital's guidelines and this patient's reports` : ". AI drafting is off (Admin → AI Governance), so the plan and guide come from fixed rules"}. You review and decide.</p>
-          {lastRun?.ai_error && <p className="notice warn">AI was unavailable ({lastRun.ai_error}); rules and the standard template were used instead.</p>}
+          <p className="muted">Scores the readmission risk and its drivers, then drafts the care plan and discharge guide from the hospital's guidelines and this patient's reports. You review and decide.</p>
         </Section>
       )}
 
@@ -131,7 +125,6 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
                 </li>
               ))}
             </ul>
-            <p className="muted">{d.explanation?.label}. Points are change in the model's raw score; they describe the model, not causes.</p>
           </Section>
         </div>
       )}
@@ -139,9 +132,8 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
       {plan && (plan.report_summary || plan.citations.length > 0) && (
         <div className="grid-2">
           {plan.report_summary && (
-            <Section title="From the uploaded reports (AI summary)">
+            <Section title="From the uploaded reports">
               <pre className="report-text" style={{ whiteSpace: "pre-wrap" }}>{plan.report_summary}</pre>
-              <p className="muted">AI-written summary of uploaded reports. Check the originals in the Reports tab.</p>
             </Section>
           )}
           {plan.citations.length > 0 && (
@@ -156,8 +148,7 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
       )}
 
       {plan && (
-        <Section title={pending ? "Care plan (edit before approving)" : `Care plan · ${plan.status.toLowerCase()}`} tour="doc-plan"
-                 actions={plan.llm_model ? <span className="badge neutral" title="AI-drafted">AI-drafted · {plan.llm_model}</span> : <span className="badge neutral">Rules-based</span>}>
+        <Section title={pending ? "Care plan (edit before approving)" : `Care plan · ${plan.status.toLowerCase()}`} tour="doc-plan">
           {rows.map((r, i) => (
             <div key={r.id ?? `new-${i}`} className={`activity ${r.keep ? "" : "muted"}`}>
               <div className="activity-head">
@@ -170,7 +161,6 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
                   onChange={(e) => setRow(i, { due_offset_days: Number(e.target.value) })} aria-label="Days after discharge" /> : <span>{r.due_offset_days}</span>}
                 <span className="muted">days after discharge</span>
               </div>
-              {r.rationale && <p className="muted" style={{ marginTop: 4 }}>Why: {r.rationale}</p>}
             </div>
           ))}
           {pending && canAct && <button className="btn small" onClick={() => setRows([...rows, { keep: true, description: "", due_offset_days: 3, custom: true }])}>+ Add order</button>}
@@ -178,8 +168,7 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
       )}
 
       {plan && (
-        <Section title="Plain-language discharge guide" tour="doc-guide"
-                 actions={plan.guide_ai_drafted ? <span className="badge neutral">AI-drafted: review before approving</span> : <span className="badge neutral">Standard template</span>}>
+        <Section title="Plain-language discharge guide" tour="doc-guide">
           {pending && canAct ? (
             <textarea value={guide} onChange={(e) => setGuide(e.target.value)} rows={12} style={{ width: "100%" }} aria-label="Discharge guide" />
           ) : <pre className="report-text" style={{ whiteSpace: "pre-wrap" }}>{plan.guide_text}</pre>}

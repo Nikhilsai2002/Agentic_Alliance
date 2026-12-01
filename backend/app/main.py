@@ -10,9 +10,11 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.ml import predict
 from app.routes import (
+    abha,
     admin,
     admissions,
     analytics,
+    assistant,
     audit,
     auth,
     coordination,
@@ -26,6 +28,7 @@ from app.routes import (
     knowledge,
     model,
     predictions,
+    reminders,
     reviews,
 )
 from app.state import runtime
@@ -65,7 +68,8 @@ def create_app() -> FastAPI:
     )
     errors.install(app)
     for r in (health, auth, predictions, model, audit, admissions, doctor, encounters, reviews,
-              coordination, admin, analytics, insights, dashboards_v2, knowledge, governance, demo):
+              coordination, admin, analytics, insights, dashboards_v2, knowledge, governance, demo,
+              assistant, reminders, abha):
         app.include_router(r.router)
     return app
 

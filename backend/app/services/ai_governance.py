@@ -29,8 +29,10 @@ FEATURES = {
         "default_roles": ["clinician"]},
     "report_summary": {
         "label": "Uploaded report summaries",
-        "description": "The AI summarises the patient's uploaded lab/clinical reports into short "
-                       "findings shown to the doctor.",
+        "description": "The AI summarises an uploaded lab report or clinical note into short "
+                       "findings, shown in the report viewer to every role ticked here, and "
+                       "in the doctor's discharge review. Off: staff read the extracted text "
+                       "and the original only.",
         "default_roles": ["clinician"]},
     "guideline_grounding": {
         "label": "Guideline grounding (knowledge base)",
@@ -39,8 +41,7 @@ FEATURES = {
         "default_roles": ["clinician"]},
     "translation": {
         "label": "Discharge guide translation",
-        "description": "Machine translation of the approved guide into regional languages "
-                       "(labelled for review by a fluent speaker).",
+        "description": "Translation of the approved guide into regional languages.",
         "default_roles": ["coordinator", "clinician"]},
     "code_lookup": {
         "label": "ICD-9 code finder (AI suggestions)",
@@ -49,9 +50,16 @@ FEATURES = {
                        "shown; staff confirm before use. The dictionary search itself is "
                        "always available.",
         "default_roles": ["front_desk", "clinician"]},
+    "assistant": {
+        "label": "Staff assistant (chatbot)",
+        "description": "The AI understands questions in the floating assistant and writes the "
+                       "answer from read-only, role-scoped data. Names and MRNs are replaced by "
+                       "tokens before anything is sent. Off, or for roles not ticked: the "
+                       "assistant still answers with fixed rules and templates (no AI).",
+        "default_roles": ["front_desk", "clinician", "coordinator", "admin", "leader"]},
 }
 ROLE_CHOICES = [Role.FRONT_DESK.value, Role.CLINICIAN.value, Role.COORDINATOR.value,
-                Role.ADMIN.value]
+                Role.ADMIN.value, Role.LEADER.value]
 MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 
@@ -91,8 +99,9 @@ def save(db: Session, cfg: dict, user: User) -> dict:
 
 
 def provider_ready() -> bool:
-    s = get_settings()
-    return bool(s.llm_provider and s.llm_api_key)
+    """Groq (primary) or Claude (fallback) is configured."""
+    from app.services import llm  # local import: llm imports settings only
+    return llm.enabled()
 
 
 def allowed(db: Session, feature: str, user: User | None) -> bool:

@@ -14,7 +14,7 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
     <div className="table-wrap">
       <table className="data">
         <thead>
-          <tr><th>Patient</th><th>Risk</th><th>Department</th><th>Discharged</th><th>Next due</th>
+          <tr><th>Patient</th><th>Risk</th><th>Department</th><th>Discharged</th><th>Next intervention</th><th>Next due</th>
             <th className="num">Pending</th><th>Task status</th><th>Coordinator</th></tr>
         </thead>
         <tbody>
@@ -25,6 +25,8 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
               <td><RiskBadge band={r.risk?.band} probability={r.risk?.probability} /></td>
               <td>{r.department.name}</td>
               <td>{date(r.discharged_at)}</td>
+              <td>{r.next_activity ?? (r.task_status === "READMITTED" ? "Readmitted" : "—")}
+                {(r.activities?.length ?? 0) > 1 && <span className="cell-sub" title={r.activities!.slice(1).join(" · ")}>+{r.activities!.length - 1} more: {r.activities!.slice(1).join(", ")}</span>}</td>
               <td className={r.overdue_tasks || (r.next_due_hours != null && r.next_due_hours < 24) ? "overdue-flag" : ""}>
                 {r.next_due ? dueText(r.next_due_hours, r.next_due) : "—"}
                 {r.overdue_tasks > 0 && <span className="cell-sub overdue-flag">{r.overdue_tasks} overdue</span>}
@@ -77,7 +79,7 @@ export function WorklistPage() {
   return (
     <>
       <PageHeader title="Care coordination worklist"
-                  subtitle="Doctor-approved discharges, highest predicted risk first. Red shows anything overdue, escalated or due within 24 hours." />
+                  subtitle="Doctor-approved discharges: patients with open follow-up work first, highest predicted risk first within that. Red shows anything overdue, escalated or due within 24 hours." />
       <Section title={data ? `${data.total} patients${activity ? ` with ${ACTIVITY_LABEL[activity] ?? activity}` : ""}` : "Patients"}
                actions={(band || dept || activity) && <button className="btn small" onClick={() => setParams(coordParam === "mine" ? {} : { coordinator: coordParam }, { replace: true })}>Clear filters</button>}>
         <div className="filters" data-tour="worklist">

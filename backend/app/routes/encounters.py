@@ -1,6 +1,6 @@
 """Encounters, discharge readiness, checklist, discharge, outcomes, summary, brief."""
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,7 @@ from app.models import (
 )
 from app.routes.common import get_encounter, paginate
 from app.security import STAFF, require_role
-from app.services import present, scoping, workflow
+from app.services import present, readmission, scoping, workflow
 
 router = APIRouter(tags=["encounters"])
 CLIN = (Role.CLINICIAN,)  # clinical decisions are doctors' only
@@ -54,7 +54,8 @@ def list_encounters(
                         Encounter.encounter_code.ilike(like)))
     if band:
         q = q.join(RiskPrediction, (RiskPrediction.encounter_id == Encounter.id)
-                   & RiskPrediction.is_latest.is_(True)).where(RiskPrediction.band == band.upper())
+                   & RiskPrediction.is_latest.is_(True)).where(
+            RiskPrediction.band == band.upper(), Encounter.evaluated_at.is_not(None))
     rows = [present.encounter_summary(db, e) for e in db.scalars(q.order_by(Encounter.id))]
     if plan_status:
         # "APPROVED" includes plans the clinician modified and approved in one step
@@ -65,6 +66,10 @@ def list_encounters(
         for r in rows:
             r["risk"] = None
         rows.sort(key=lambda r: r["admitted_at"] or "", reverse=True)
+    elif user.role == Role.COORDINATOR:
+        # Newest assignment first, so a patient the front desk just routed is on top
+        rows.sort(key=lambda r: r["coordinator_assigned_at"] or r["admitted_at"] or "",
+                  reverse=True)
     else:
         # Highest risk first within the page set
         rows.sort(key=lambda r: -(r["risk"]["probability"] if r["risk"] else -1))
@@ -146,6 +151,7 @@ def handovers(db: Session = Depends(get_db),
             "approved_at": present.iso(plan.approved_at),
             "coordinator_items_open": sum(i.status.value not in ("DONE", "NA") for i in mine),
             "coordinator_items_total": len(mine),
+            "activities_to_set_up": len(workflow.activities_to_set_up(db, enc)),
             "assigned_to_me": enc.assigned_coordinator_id == user.id,
         })
     rows.sort(key=lambda r: (not r["assigned_to_me"],
@@ -196,6 +202,32 @@ def record_outcome(encounter_id: int, body: OutcomeIn, db: Session = Depends(get
     db.commit()
     return {"encounter_id": enc.id, "status": out.status.value,
             "verified_at": present.iso(out.verified_at)}
+
+
+# ------------------------------------------------------------------ 30-day readmission
+# The coordinator (care plan worsening), the doctor (after an escalation) or the front desk
+# (patient arrives) readmits in one step; assignment, bed and closing the old plan are automatic.
+READMITTERS = (Role.COORDINATOR, Role.CLINICIAN, Role.FRONT_DESK)
+
+
+class ReadmitIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    route: str = "emergency"
+
+
+@router.get("/api/encounters/{encounter_id}/readmit-preview")
+def readmit_preview(encounter_id: int, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(*READMITTERS))):
+    return readmission.preview(db, get_encounter(db, encounter_id, user), user)
+
+
+@router.post("/api/encounters/{encounter_id}/readmit", status_code=201)
+def readmit(encounter_id: int, body: ReadmitIn, db: Session = Depends(get_db),
+            user: User = Depends(require_role(*READMITTERS))):
+    enc = readmission.readmit(db, get_encounter(db, encounter_id, user), user,
+                              body.reason.strip(), body.route)
+    db.commit()
+    return present.encounter_summary(db, enc)
 
 
 @router.get("/api/outcomes/{encounter_id}")

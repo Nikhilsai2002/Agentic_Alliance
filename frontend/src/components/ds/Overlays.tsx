@@ -152,7 +152,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="fixed right-4 bottom-4 z-[85] flex flex-col gap-2 max-w-sm" aria-live="polite">
+      {/* Sits above the floating assistant button (bottom-right) */}
+      <div className="fixed right-4 bottom-24 z-[85] flex flex-col gap-2 max-w-sm" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}

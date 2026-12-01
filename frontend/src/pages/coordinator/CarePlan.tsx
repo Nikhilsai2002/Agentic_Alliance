@@ -8,6 +8,7 @@ import type { EncounterDetail, Intervention, StaffUser } from "../../types";
 import { EscalationCard } from "../Escalations";
 import { PacketSection } from "./Packet";
 import { DischargeChecklist } from "../../components/checklist";
+import { ReadmissionBanner, ReadmitButton } from "../../components/Readmit";
 
 const SYMPTOMS = ["breathless", "chest pain", "swelling", "fever", "dizzy", "pain", "confused", "not eating"];
 const PATH = ["Pending", "Scheduled", "Completed"];
@@ -31,9 +32,11 @@ export function CarePlanPage() {
                   actions={<div className="row">
                     <RiskBadge band={d.risk?.band} probability={d.risk?.probability} />
                     <Link className="btn small" to={`/patients/${d.id}`}>Full record</Link>
-                    {canAct && d.status === "DISCHARGED" && <button className="btn primary small" onClick={() => setCallFor("general")}>Record follow-up call</button>}
+                    {canAct && d.status === "DISCHARGED" && !d.readmission_link?.as && <button className="btn primary small" onClick={() => setCallFor("general")}>Record follow-up call</button>}
+                    {user?.role === "coordinator" && <ReadmitButton e={d} link={d.readmission_link} />}
                   </div>} />
-      {d.handover_pending && <Handover d={d} canAct={user?.role === "coordinator"} reload={reload} />}
+      <ReadmissionBanner link={d.readmission_link} />
+      {d.handover_pending && <Handover d={d} canAct={user?.role === "coordinator"} reload={reload} coords={coords.data ?? []} />}
       {d.status !== "DISCHARGED" && !d.handover_pending && <p className="notice warn">The doctor has not approved discharge yet, so there is nothing for the coordinator to do.</p>}
 
       {d.escalations.filter((e) => e.status !== "RESOLVED").map((e) => <EscalationCard key={e.id} e={e} canAct={false} onChange={reload} />)}
@@ -76,7 +79,7 @@ export function CarePlanPage() {
 }
 
 /** Doctor approved discharge: show their decision, the checklist, and confirm discharge. */
-function Handover({ d, canAct, reload }: { d: EncounterDetail; canAct: boolean; reload: () => void }) {
+function Handover({ d, canAct, reload, coords }: { d: EncounterDetail; canAct: boolean; reload: () => void; coords: StaffUser[] }) {
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
@@ -84,7 +87,8 @@ function Handover({ d, canAct, reload }: { d: EncounterDetail; canAct: boolean; 
   const plan = d.plan;
   const mineOpen = d.readiness_items.filter((i) => i.owner_role === "coordinator" && i.status !== "DONE" && i.status !== "NA");
   const doctorItems = d.readiness_items.filter((i) => i.owner_role === "clinician");
-  const actions = (plan?.interventions ?? []).filter((i) => !["CANCELLED", "REJECTED"].includes(i.status));
+  const actions = (plan?.interventions ?? []).filter((i) => i.status !== "REJECTED" && !(i.status === "CANCELLED" && !i.coordinator_comments));
+  const toSetUp = d.activities_to_set_up ?? 0;
   async function confirm() {
     setBusy(true);
     try {
@@ -102,7 +106,7 @@ function Handover({ d, canAct, reload }: { d: EncounterDetail; canAct: boolean; 
     <>
       <div className="notice" role="status" data-tour="co-handover">
         <strong>Discharge approved by {plan?.clinician ?? "the doctor"}</strong>{plan?.approved_at && ` on ${dateTime(plan.approved_at)}`}.
-        {" "}Complete your checklist items, then confirm the discharge to start the follow-up plan.
+        {" "}Set up every care activity and complete your checklist items, then confirm the discharge to start the follow-up plan.
       </div>
       <div className="grid-2">
         <Section title="Doctor's clinical review (read-only)">
@@ -116,24 +120,32 @@ function Handover({ d, canAct, reload }: { d: EncounterDetail; canAct: boolean; 
             <li key={i.item_key}><StatusChip status={i.status} label={i.status === "DONE" ? "Done" : i.status === "NA" ? "N/A" : "Open"} />
               <span className="grow">{i.label}{i.done_by && <span className="cell-sub">by {i.done_by}{i.done_at ? ` · ${dateTime(i.done_at)}` : ""}</span>}</span></li>
           ))}</ul>
-          <h3 style={{ margin: "8px 0 4px" }}>Approved follow-up plan ({actions.length})</h3>
-          <ul>{actions.map((a) => <li key={a.id}>{a.description} <span className="muted">· day {a.due_offset_days} after discharge</span></li>)}</ul>
         </Section>
         <Section title="Your discharge checklist" tour="co-checklist">
           <DischargeChecklist d={d} reload={reload} only="coordinator" />
-          {canAct && (
-            <div className="row" style={{ marginTop: 12 }}>
-              <span className="muted">{mineOpen.length ? `${mineOpen.length} of your items open` : "All your items are done"}</span>
-              <span className="spacer" />
-              <button className="btn primary" onClick={() => setConfirming(true)}>Confirm discharge</button>
-            </div>
-          )}
         </Section>
       </div>
+      <Section title={`Set up care activities (${actions.length - toSetUp} of ${actions.length} ready)`} tour="co-setup">
+        <p className="muted">Before discharge, set up every activity the doctor approved: <strong>schedule</strong> it (a suggested time is filled in from the doctor's plan), <strong>mark it completed</strong> if it was done in hospital, or <strong>cancel</strong> it with a reason. The patient can be discharged only when all are set up.</p>
+        {actions.map((i) => (
+          <Activity key={i.id} iv={i} canAct={canAct} coordinators={coords} onChange={reload} onCall={() => {}} handover />
+        ))}
+      </Section>
+      {canAct && (
+        <div className="card row" style={{ position: "sticky", bottom: 0, paddingRight: 88 }}>
+          <span className={toSetUp ? "overdue-flag" : "muted"}>
+            {toSetUp ? `${toSetUp} care ${toSetUp === 1 ? "activity" : "activities"} still to set up` : "All care activities set up"}
+            {" · "}{mineOpen.length ? `${mineOpen.length} of your checklist items open` : "checklist done"}
+          </span>
+          <span className="spacer" />
+          <button className="btn primary" disabled={toSetUp > 0} title={toSetUp ? "Set up every care activity first" : undefined}
+                  onClick={() => setConfirming(true)}>Confirm discharge</button>
+        </div>
+      )}
       <Dialog title="Confirm discharge?" open={confirming} onClose={() => setConfirming(false)}
               footer={<><button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
                 <button className="btn primary" disabled={busy || (mineOpen.length > 0 && !reason.trim())} onClick={confirm}>{busy ? "Discharging…" : "Discharge patient"}</button></>}>
-        <p>{d.patient.full_name} leaves hospital now. The doctor is notified and the {actions.length} follow-up activities are scheduled from today.</p>
+        <p>{d.patient.full_name} leaves hospital now. The doctor is notified and the follow-up plan starts with the {actions.filter((a) => a.scheduled_for && !["COMPLETED", "CANCELLED"].includes(a.status)).length} activities you scheduled.</p>
         {mineOpen.length > 0 && (
           <Field label={`Reason (${mineOpen.length} of your checklist items are still open)`}>
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Son will arrange transport; teach-back done by phone" />
@@ -152,12 +164,21 @@ export function dueText(hours: number | null, iso: string | null): string {
   return hours >= 0 ? `Due in ${span}` : `Overdue by ${span}`;
 }
 
-function Activity({ iv, canAct, coordinators, onChange, onCall }: { iv: Intervention; canAct: boolean; coordinators: StaffUser[]; onChange: () => void; onCall: () => void }) {
+/** Suggested time before discharge: the doctor's "day N after discharge", at 10:00. */
+function suggestedTime(days: number): string {
+  const t = new Date();
+  t.setDate(t.getDate() + Math.max(days, 1));
+  t.setHours(10, 0, 0, 0);
+  return toLocalInput(t);
+}
+
+function Activity({ iv, canAct, coordinators, onChange, onCall, handover = false }: { iv: Intervention; canAct: boolean; coordinators: StaffUser[]; onChange: () => void; onCall: () => void; handover?: boolean }) {
   const toast = useToast();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const active = ["APPROVED", "ASSIGNED", "IN_PROGRESS", "ESCALATED"].includes(iv.status);
-  const [when, setWhen] = useState("");
+  const needsSetUp = handover && active && !iv.scheduled_for;
+  const [when, setWhen] = useState(needsSetUp ? suggestedTime(iv.due_offset_days) : "");
 
   async function schedule() {
     try {
@@ -194,24 +215,28 @@ function Activity({ iv, canAct, coordinators, onChange, onCall }: { iv: Interven
     <div className={`activity ${iv.overdue ? "overdue" : ""}`}>
       <div className="activity-head">
         <span className="activity-title">{iv.description}</span>
-        <StatusChip status={iv.display_status} label={iv.display_label} />
+        {needsSetUp ? <StatusChip status="PENDING" label="To set up" /> : <StatusChip status={iv.display_status} label={iv.display_label} />}
         <span className="spacer" />
-        <span className={iv.overdue ? "overdue-flag" : iv.hours_to_due != null && iv.hours_to_due < 24 ? "overdue-flag" : "muted"}>
-          {iv.status === "COMPLETED" ? `Completed ${dateTime(iv.completed_at)}` : dueText(iv.hours_to_due, iv.due_at)}
+        <span className={iv.status === "CANCELLED" || iv.status === "COMPLETED" || needsSetUp ? "muted" : iv.overdue ? "overdue-flag" : iv.hours_to_due != null && iv.hours_to_due < 24 ? "overdue-flag" : "muted"}>
+          {iv.status === "COMPLETED" ? `Completed ${dateTime(iv.completed_at)}`
+            : iv.status === "CANCELLED" ? (iv.due_at ? `Was due ${date(iv.due_at)}` : "Cancelled")
+            : needsSetUp ? `Doctor's plan: day ${iv.due_offset_days} after discharge`
+            : handover && iv.scheduled_for ? `Scheduled for ${dateTime(iv.scheduled_for)}`
+            : dueText(iv.hours_to_due, iv.due_at)}
         </span>
       </div>
-      <p className="muted" style={{ marginTop: 4 }}>Assigned to {iv.assigned_coordinator ?? "nobody"}
+      <p className="muted" style={{ marginTop: 4 }}>{iv.assigned_coordinator ? `Assigned to ${iv.assigned_coordinator}` : needsSetUp ? "Assigned to you when you set it up" : "Not assigned"}
         {iv.scheduled_for ? ` · scheduled for ${dateTime(iv.scheduled_for)}` : ""}{iv.coordinator_comments ? ` · "${iv.coordinator_comments}"` : ""}</p>
       {canAct && active && (
         <div className="row" style={{ marginTop: 8 }}>
-          {iv.intervention_type.includes("call") && <button className="btn small primary" onClick={onCall}>Record call</button>}
+          {!handover && iv.intervention_type.includes("call") && <button className="btn small primary" onClick={onCall}>Record call</button>}
           {iv.status !== "COMPLETED" && (
             <span className="row" style={{ gap: 4 }}>
               <input type="datetime-local" aria-label="Schedule for" value={when} onChange={(e) => setWhen(e.target.value)} style={{ padding: 4 }} />
               <button className="btn small" disabled={!when} onClick={schedule}>{iv.status === "IN_PROGRESS" ? "Reschedule" : "Schedule"}</button>
             </span>
           )}
-          {iv.status !== "APPROVED" && <button className="btn small" onClick={() => setStatus("COMPLETED")}>Mark completed</button>}
+          {(iv.status !== "APPROVED" || handover) && <button className="btn small" onClick={() => setStatus("COMPLETED")}>Mark completed</button>}
           {iv.status !== "ESCALATED" && <button className="btn small danger" onClick={() => setCancelling(true)}>Cancel</button>}
           <select aria-label="Reassign" value="" onChange={(e) => e.target.value && assign(e.target.value)}>
             <option value="">Reassign to…</option>

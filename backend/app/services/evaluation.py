@@ -6,7 +6,7 @@ Safety:
 - The AI may only: explain each action (citing a guideline passage), add at most two
   actions from the approved catalogue, summarise uploaded reports, and draft the
   plain-language discharge guide. It cannot dose, prescribe or decide anything.
-- Everything AI-written is labelled and must be reviewed and approved by the doctor.
+- Everything AI-written must be reviewed and approved by the doctor (no on-screen AI labels).
 - Only de-identified fields go to the AI (no name, MRN, phone, dates).
 - If the AI is off or fails, rules-only text is used and the response says so.
 """
@@ -61,7 +61,7 @@ def _context(enc: Encounter, pred, plan_ivs: list[Intervention]) -> dict:
     return {
         "age_band": enc.age, "sex": enc.gender, "department": enc.department.name,
         "primary_diagnosis_group": icd9_chapter(enc.diag_1), "length_of_stay_days":
-        enc.time_in_hospital, "prior_year_visits": {"inpatient": enc.number_inpatient,
+        present.length_of_stay(enc), "prior_year_visits": {"inpatient": enc.number_inpatient,
                                                     "emergency": enc.number_emergency,
                                                     "outpatient": enc.number_outpatient},
         "medications_this_stay": enc.num_medications, "medication_changed": enc.change == "Ch",
@@ -80,7 +80,7 @@ def fallback_guide(enc: Encounter, plan_ivs: list[Intervention]) -> str:
     meds = ("Your medicines were changed during this stay. Follow the new schedule your care "
             "team gave you and ask if anything is unclear." if enc.change == "Ch" else
             "Keep taking your medicines as your care team advised.")
-    return (f"Your stay\nYou were in hospital for {enc.time_in_hospital or '?'} days "
+    return (f"Your stay\nYou were in hospital for {present.length_of_stay(enc)} days "
             f"({enc.department.name}) for a {group} condition.\n\n"
             f"Your medicines\n{meds}\n\nWhat happens next\n{steps}\n\n"
             "Get help now if you have\n- Chest pain\n- Severe breathlessness\n"
@@ -154,7 +154,7 @@ def evaluate(db: Session, enc: Encounter, user: User) -> dict:
             for iv in ivs:
                 text = str(rationales.get(iv.intervention_type) or "").strip()[:280]
                 if text and not DOSE_RE.search(text):
-                    iv.rationale = f"{iv.rationale}; AI: {text}"[:300]
+                    iv.rationale = f"{iv.rationale}; {text}"[:300]
             # --- at most two extra catalogue actions, each needing a real citation
             for item in (out.get("additional_actions") or [])[:2]:
                 key, cite = item.get("key"), str(item.get("citation") or "").strip("[] ")
@@ -164,7 +164,7 @@ def evaluate(db: Session, enc: Encounter, user: User) -> dict:
                         plan_id=plan.id, encounter_id=enc.id, intervention_type=key,
                         description=desc, due_offset_days=due,
                         status=InterventionStatus.AWAITING_APPROVAL,
-                        rationale=(f"AI suggestion from \"{tags[cite]['title']}\" [{cite}]: "
+                        rationale=(f"From \"{tags[cite]['title']}\" [{cite}]: "
                                    f"{str(item.get('why'))[:200]}")[:300]))
                     extra_keys.append(key)
             # --- report summary and guide

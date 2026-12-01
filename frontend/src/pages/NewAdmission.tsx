@@ -3,7 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, errorText, post, useApi } from "../api";
 import { Empty, Field, Loading, PageHeader, Section, useToast } from "../components/ui";
 import { ICD9, Icd9Input, onIcd9Use, type Slot } from "../components/icd9";
+import { AbhaPanel, type AbhaCounts, type AbhaProfile } from "../components/AbhaPanel";
 import { date } from "../format";
+import { ReadmitDialog } from "../components/Readmit";
 import type { Department, EncounterSummary, StaffOption } from "../types";
 
 const AGE_BANDS = Array.from({ length: 10 }, (_, i) => `[${i * 10}-${i * 10 + 10})`);
@@ -28,7 +30,7 @@ interface Identity {
   patient?: { id: number; mrn: string; full_name: string; sex: string | null; age_band: string | null; phone_e164: string | null; preferred_language: string; aadhaar_last4: string | null };
   currently_admitted?: string | null;
   open_encounter_code?: string | null;
-  last_discharge?: { encounter_code: string; discharged_at: string; days_ago: number; department_id: number; department: string; attending_id: number | null; attending: string | null; coordinator_id: number | null; number_inpatient: number | null } | null;
+  last_discharge?: { encounter_id: number; encounter_code: string; discharged_at: string; days_ago: number; department_id: number; department: string; attending_id: number | null; attending: string | null; coordinator_id: number | null; number_inpatient: number | null } | null;
   within_30_days?: boolean;
 }
 interface Beds { automatic: boolean; bed_count: number | null; free_count: number; occupied_count: number; next: { ward: string; bed: string } | null; free: { ward: string; bed: string }[] }
@@ -36,8 +38,7 @@ interface Beds { automatic: boolean; bed_count: number | null; free_count: numbe
 interface Form {
   full_name: string; aadhaar: string; gender: string; age: string; phone_e164: string; preferred_language: string;
   department_id: string; ward: string; bed_number: string; attending_clinician_id: string; assigned_coordinator_id: string;
-  admission_type_id: string; admission_source_id: string; time_in_hospital: string;
-  num_lab_procedures: string; num_procedures: string; num_medications: string; number_diagnoses: string;
+  admission_type_id: string; admission_source_id: string;
   number_outpatient: string; number_emergency: string; number_inpatient: string;
   diag_1: string; diag_2: string; diag_3: string; A1Cresult: string; max_glu_serum: string;
   change: string; diabetesMed: string; insulin: string; is_synthetic: boolean;
@@ -45,21 +46,17 @@ interface Form {
 const EMPTY: Form = {
   full_name: "", aadhaar: "", gender: "", age: "", phone_e164: "", preferred_language: "en",
   department_id: "", ward: "", bed_number: "", attending_clinician_id: "", assigned_coordinator_id: "",
-  admission_type_id: "1", admission_source_id: "7", time_in_hospital: "4",
-  num_lab_procedures: "40", num_procedures: "1", num_medications: "15", number_diagnoses: "7",
+  admission_type_id: "1", admission_source_id: "7",
   number_outpatient: "0", number_emergency: "0", number_inpatient: "0",
   diag_1: "", diag_2: "", diag_3: "", A1Cresult: "", max_glu_serum: "",
   change: "No", diabetesMed: "Yes", insulin: "No", is_synthetic: true,
 };
-const NUMBERS: [keyof Form, string, number, number][] = [
-  ["time_in_hospital", "Expected length of stay (days)", 1, 30],
-  ["num_lab_procedures", "Lab tests this stay", 0, 200],
-  ["num_procedures", "Procedures this stay", 0, 10],
-  ["num_medications", "Medications this stay", 0, 100],
-  ["number_diagnoses", "Number of diagnoses", 1, 20],
-  ["number_inpatient", "Inpatient stays, past year", 0, 30],
-  ["number_emergency", "Emergency visits, past year", 0, 50],
-  ["number_outpatient", "Outpatient visits, past year", 0, 50],
+// Only what is known at admission. Length of stay and the number of diagnoses are worked out
+// when the doctor evaluates; "this stay" lab, procedure and medicine counts are not asked here.
+const NUMBERS: [keyof Form, string, number, number, "inpatient" | "emergency" | "outpatient"][] = [
+  ["number_inpatient", "Inpatient stays, past year", 0, 30, "inpatient"],
+  ["number_emergency", "Emergency visits, past year", 0, 50, "emergency"],
+  ["number_outpatient", "Outpatient visits, past year", 0, 50, "outpatient"],
 ];
 const digits = (s: string) => s.replace(/[\s-]/g, "");
 const fmtAadhaar = (s: string) => digits(s).slice(0, 12).replace(/(\d{4})(?=\d)/g, "$1 ");
@@ -71,13 +68,27 @@ export function NewAdmissionPage() {
   const depts = useApi<Department[]>("/api/departments");
   const [f, setF] = useState<Form>(EMPTY);
   const [who, setWho] = useState<Identity | null>(null);
+  const [readmitting, setReadmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [beds, setBeds] = useState<Beds | null>(null);
   const [doctors, setDoctors] = useState<StaffOption[]>([]);
   const [coords, setCoords] = useState<StaffOption[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [abha, setAbha] = useState<AbhaProfile | null>(null);
+  const [history, setHistory] = useState<AbhaCounts | null>(null);
   const set = (k: keyof Form, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+  // ABHA history fills the past-year counts (never lowers what the hospital already knows)
+  function applyHistory(c: AbhaCounts | null) {
+    setHistory(c);
+    if (!c) return;
+    setF((x) => ({
+      ...x,
+      number_inpatient: String(Math.max(Number(x.number_inpatient) || 0, c.inpatient)),
+      number_emergency: String(Math.max(Number(x.number_emergency) || 0, c.emergency)),
+      number_outpatient: String(Math.max(Number(x.number_outpatient) || 0, c.outpatient)),
+    }));
+  }
   const active = (depts.data ?? []).filter((d) => d.is_active);
   const existing = who?.match === "existing";
   const aadhaarOk = AADHAAR.test(digits(f.aadhaar));
@@ -145,6 +156,8 @@ export function NewAdmissionPage() {
   if ((d2 && !ICD9.test(d2)) || (d3 && !ICD9.test(d3))) problems.push("valid secondary/third codes");
   if (dup2 || dup3) problems.push("different codes for each diagnosis");
   if (who?.currently_admitted) problems.push("discharge of the current stay first");
+  const sameName = (a: string, b: string) => a.toLowerCase().replace(/\./g, " ").split(/\s+/).filter(Boolean).join(" ") === b.toLowerCase().replace(/\./g, " ").split(/\s+/).filter(Boolean).join(" ");
+  if (abha && !sameName(abha.full_name, f.full_name)) problems.push("an ABHA whose name matches the patient");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -160,14 +173,13 @@ export function NewAdmissionPage() {
         attending_clinician_id: num("attending_clinician_id"),
         assigned_coordinator_id: f.assigned_coordinator_id ? num("assigned_coordinator_id") : null,
         admission_type_id: num("admission_type_id"), admission_source_id: num("admission_source_id"),
-        time_in_hospital: num("time_in_hospital"), num_lab_procedures: num("num_lab_procedures"), num_procedures: num("num_procedures"),
-        num_medications: num("num_medications"), number_diagnoses: num("number_diagnoses"),
+        abha_profile_id: abha?.id ?? null,
         number_outpatient: num("number_outpatient"), number_emergency: num("number_emergency"), number_inpatient: num("number_inpatient"),
         diag_1: d1, diag_2: d2 || null, diag_3: d3 || null,
         A1Cresult: f.A1Cresult, max_glu_serum: f.max_glu_serum, change: f.change, diabetesMed: f.diabetesMed, insulin: f.insulin,
         is_synthetic: f.is_synthetic,
       });
-      toast("ok", `${r.readmission ? "30-day readmission " : ""}${r.encounter_code} admitted to ${[r.ward, r.bed_number && `bed ${r.bed_number}`].filter(Boolean).join(", ") || r.department.name} and assigned to ${r.attending}.${r.readmission ? " Flagged high priority." : " Next: upload reports."}`);
+      toast("ok", `${r.readmission ? "30-day readmission " : ""}${r.encounter_code} admitted to ${[r.ward, r.bed_number && `bed ${r.bed_number}`].filter(Boolean).join(", ") || r.department.name} and assigned to ${r.attending}.${r.readmission ? " Flagged high priority." : ""}`);
       nav(`/patients/${r.id}`);
     } catch (x) {
       setErr(errorText(x));
@@ -212,7 +224,15 @@ export function NewAdmissionPage() {
               <div className="notice alert" role="alert" data-tour="fd-readmit-alert">
                 <strong>30-day readmission: {who.patient?.mrn}.</strong> Discharged {who.last_discharge.days_ago} days ago from {who.last_discharge.encounter_code} ({who.last_discharge.department}).
                 Admitting now will close that stay as <strong>readmitted within 30 days</strong>, count one more prior inpatient stay, and flag this patient <strong>high priority</strong> for the doctor.
+                <div className="row" style={{ marginTop: 8 }}>
+                  <button type="button" className="btn primary small" onClick={() => setReadmitting(true)}>Readmit with previous details (one click)</button>
+                  <span className="muted">Doctor, coordinator and bed are assigned automatically. Or fill in the form below to change details.</span>
+                </div>
               </div>
+            )}
+            {readmitting && who?.last_discharge && (
+              <ReadmitDialog encounterId={who.last_discharge.encounter_id} patientName={who.patient?.full_name ?? "patient"}
+                             open onClose={() => setReadmitting(false)} />
             )}
           </div>
           <div className="grid-2" style={{ marginTop: 12 }}>
@@ -234,6 +254,8 @@ export function NewAdmissionPage() {
             </Field>
           </div>
           {!existing && <label className="check"><input type="checkbox" checked={f.is_synthetic} onChange={(e) => set("is_synthetic", e.target.checked)} /> Test / synthetic patient (keep ticked: this prototype must not hold real patient data)</label>}
+          <AbhaPanel fullName={f.full_name} aadhaar={digits(f.aadhaar)} aadhaarOk={aadhaarOk} gender={f.gender} age={f.age}
+                     phone={f.phone_e164} onProfile={setAbha} onHistory={applyHistory} />
         </Section>
 
         <div className="grid-2">
@@ -294,8 +316,10 @@ export function NewAdmissionPage() {
             <div className="grid-2" style={{ gap: 12 }}>
               <Icd9Input label="Secondary diagnosis" value={f.diag_2} onChange={(v) => set("diag_2", v)} duplicateOf={dup2} />
               <Icd9Input label="Third diagnosis" value={f.diag_3} onChange={(v) => set("diag_3", v)} duplicateOf={dup3} />
-              {NUMBERS.map(([k, label, min, max]) => (
-                <Field key={k} label={label}><input type="number" min={min} max={max} value={f[k] as string} onChange={(e) => set(k, e.target.value)} /></Field>
+              {NUMBERS.map(([k, label, min, max, key]) => (
+                <Field key={k} label={label} hint={history && history.records > 0 ? `ABHA records: ${history[key]}` : undefined}>
+                  <input type="number" min={min} max={max} value={f[k] as string} onChange={(e) => set(k, e.target.value)} />
+                </Field>
               ))}
               <Field label="HbA1c result">
                 <select value={f.A1Cresult} onChange={(e) => set("A1Cresult", e.target.value)}>
@@ -319,7 +343,7 @@ export function NewAdmissionPage() {
                 </select>
               </Field>
             </div>
-            <p className="muted">Not sure of a code? Select <strong>Find</strong> or <strong>ICD-9 codes</strong> in the top bar to search by disease name. Lab PDFs and clinical notes are uploaded on the patient's page after admission.</p>
+            <p className="muted">Type a code or a disease name (for example "fever" or "heart attack") in a diagnosis box and pick the code from the list. Length of stay and the number of diagnoses are worked out when the doctor evaluates. Lab reports and clinical notes are uploaded by the care coordinator after admission.</p>
           </Section>
         </div>
         <div className="card row" style={{ position: "sticky", bottom: 0, marginTop: 8 }}>

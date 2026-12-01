@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, motion } from "framer-motion";
@@ -37,6 +37,7 @@ import type { Health } from "./api";
 import { api, post, useApi } from "./api";
 import { AuthProvider, ROLE_LABEL, useAuth, type Role } from "./auth";
 import { ServerGate } from "./components/ServerGate";
+import { ChatWidget } from "./components/ChatWidget";
 import { Avatar, DashboardSkeleton, SyntheticBadge, ThemeToggle, ToastProvider } from "./components/ds";
 import { ThemeProvider, useTheme } from "./theme";
 import { LoginPage } from "./pages/Login";
@@ -127,7 +128,6 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
           { to: "/doctor", label: "Dashboard", icon: Home },
           { to: "/doctor/queue", label: "My patients", icon: Stethoscope },
           { to: "/escalations", label: "Escalations", icon: ShieldAlert },
-          { to: "/patients", label: "All patients", icon: Users },
         ],
       },
     ],
@@ -235,17 +235,27 @@ function StatusPage({ health }: { health: Health }) {
   );
 }
 
+/** A page another role uses sends the signed-in user to their own home page (e.g. after
+ *  switching users on the same browser tab). */
 function Guard({ roles, children }: { roles: Role[]; children: React.ReactElement }) {
   const { user } = useAuth();
-  if (!user || !roles.includes(user.role)) {
-    return (
-      <div className="empty">
-        <strong>Not available for your role.</strong>
-        <span className="muted">Use the navigation sidebar to find your pages.</span>
-      </div>
-    );
-  }
+  if (!user) return null;
+  if (!roles.includes(user.role)) return <Navigate to={NAV[user.role].home} replace />;
   return children;
+}
+
+/** "Doctor · Cardiology" under the user's name; doctors and coordinators without a
+ *  department cover all departments. */
+function staffLine(user: { role: Role; department_name: string | null }): string {
+  const dept = user.department_name
+    ?? (user.role === "clinician" || user.role === "coordinator" ? "All departments" : null);
+  return dept ? `${ROLE_LABEL[user.role]} · ${dept}` : ROLE_LABEL[user.role];
+}
+
+/** Only same-site paths are followed after sign-in (no "//evil.com" or full URLs). */
+function safeNext(search: string): string | null {
+  const next = new URLSearchParams(search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login") ? next : null;
 }
 
 interface Note {
@@ -525,6 +535,13 @@ function Shell({ health }: { health: Health }) {
   const [tourOpen, setTourOpen] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
+  // Set when someone signs out on purpose: the next person starts at /login with no
+  // "return to" page, so they never land on the previous user's screen.
+  const signedOut = useRef(false);
+  const signOut = useCallback(async () => {
+    signedOut.current = true;
+    await logout();
+  }, [logout]);
 
   useEffect(() => {
     if (user && !user.must_change_password && !user.tour_completed) setTourOpen(true);
@@ -540,12 +557,22 @@ function Shell({ health }: { health: Health }) {
   const roleNav = user ? NAV[user.role] : null;
 
   if (!user) {
+    if (loc.pathname !== "/login") {
+      // A link opened while signed out comes back after sign-in; a deliberate sign-out does not.
+      const here = loc.pathname + loc.search;
+      const next = !signedOut.current && loc.pathname !== "/" ? `?next=${encodeURIComponent(here)}` : "";
+      return <Navigate to={`/login${next}`} replace />;
+    }
     return (
       <>
         <SimulatedTimeBanner health={health} />
         <LoginPage demoMode={health.demo_mode} />
       </>
     );
+  }
+  signedOut.current = false;
+  if (loc.pathname === "/login") {
+    return <Navigate to={safeNext(loc.search) ?? NAV[user.role].home} replace />;
   }
 
   if (user.must_change_password) {
@@ -559,7 +586,7 @@ function Shell({ health }: { health: Health }) {
           </div>
           <div className="flex items-center gap-2">
             <ThemeToggle compact />
-            <button type="button" className="btn small" onClick={logout}>Sign out</button>
+            <button type="button" className="btn small" onClick={signOut}>Sign out</button>
           </div>
         </header>
         <main className="main">
@@ -747,7 +774,7 @@ function Shell({ health }: { health: Health }) {
                     <Avatar name={user.full_name} size="sm" />
                     <span className="hidden sm:block text-left leading-tight">
                       <span className="block text-xs font-bold text-ink">{user.full_name}</span>
-                      <span className="block text-[10px] text-ink-2">{user.department_name ?? ROLE_LABEL[user.role]}</span>
+                      <span className="block text-[10px] text-ink-2">{staffLine(user)}</span>
                     </span>
                   </button>
                 </DropdownMenu.Trigger>
@@ -759,9 +786,7 @@ function Shell({ health }: { health: Health }) {
                   >
                     <div className="px-3 py-2 border-b border-[color:var(--line)] mb-1">
                       <div className="font-bold text-xs text-ink">{user.full_name}</div>
-                      <div className="text-[11px] text-ink-2">
-                        {ROLE_LABEL[user.role]} {user.department_name ? `· ${user.department_name}` : ""}
-                      </div>
+                      <div className="text-[11px] text-ink-2">{staffLine(user)}</div>
                     </div>
                     <DropdownMenu.Item
                       data-tour="guide"
@@ -778,7 +803,7 @@ function Shell({ health }: { health: Health }) {
                     </DropdownMenu.Item>
                     <DropdownMenu.Separator className="my-1 h-px bg-[color:var(--line)]" />
                     <DropdownMenu.Item
-                      onSelect={logout}
+                      onSelect={signOut}
                       className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--red-text)] hover:bg-[var(--red-soft)] cursor-pointer outline-none"
                     >
                       <LogOut className="w-4 h-4" aria-hidden="true" /> Sign out
@@ -815,7 +840,7 @@ function Shell({ health }: { health: Health }) {
                   <Route path="/doctor/queue" element={<Guard roles={["clinician", "admin"]}><DoctorQueue /></Guard>} />
                   <Route path="/clinician" element={<Navigate to="/doctor" replace />} />
                   <Route path="/reviews" element={<Guard roles={["clinician", "admin"]}><ReviewQueue /></Guard>} />
-                  <Route path="/patients" element={<Guard roles={["clinician", "admin", "coordinator", "front_desk"]}><PatientsPage /></Guard>} />
+                  <Route path="/patients" element={<Guard roles={["admin", "coordinator", "front_desk"]}><PatientsPage /></Guard>} />
                   <Route path="/patients/:id" element={<Guard roles={["clinician", "coordinator", "front_desk"]}><PatientRecord /></Guard>} />
                   <Route path="/escalations" element={<Guard roles={["clinician", "admin", "coordinator", "leader"]}><EscalationsPage /></Guard>} />
                   <Route path="/coordinator" element={<Guard roles={["coordinator", "admin"]}><CoordinatorDashboard /></Guard>} />
@@ -842,6 +867,8 @@ function Shell({ health }: { health: Health }) {
 
       <ScrollManager />
       {(user.role === "front_desk" || user.role === "clinician") && <Icd9Finder />}
+      {/* Floating assistant: outside <Routes>, so it persists across every screen */}
+      <ChatWidget key={user.id} user={user} />
       {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
     </div>
   );

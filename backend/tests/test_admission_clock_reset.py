@@ -10,6 +10,7 @@ from app.db import Base
 from app.ml import paths
 from app.models import Department, Encounter, Notification, Outcome, Patient, User
 from app.seed import DEMO_DEFAULT_PASSWORD, seed_reference
+from tests.helpers import set_up_activities
 
 pytestmark = pytest.mark.skipif(not paths.MODEL_PATH.exists(), reason="model not trained")
 
@@ -67,6 +68,7 @@ def test_readmission_within_30_days_closes_loop(login, db):
     ok = doc.post(f"/api/encounters/{first['id']}/approve-discharge",
                   json={"actions": actions, "readiness_reason": "test"})
     assert ok.status_code == 200, ok.text
+    set_up_activities(login("coordinator"), first["id"])
     out = login("coordinator").post(f"/api/encounters/{first['id']}/discharge",
                                     json={"reason": "test"})
     assert out.status_code == 200, out.text

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import clock
 from app.ml import paths
 from app.models import Escalation, Intervention, Notification
-from tests.helpers import make_encounter
+from tests.helpers import make_encounter, set_up_activities
 
 pytestmark = pytest.mark.skipif(not paths.MODEL_PATH.exists(), reason="model not trained")
 
@@ -35,6 +35,7 @@ def _discharged_patient(login, db, i=590):
     assert c.put(f"/api/encounters/{enc.id}/discharge-readiness",
                  json={"readiness": "FIT_FOR_DISCHARGE"}).status_code == 200
     _tick(coord, enc.id, "coordinator")
+    set_up_activities(coord, enc.id)
     r = coord.post(f"/api/encounters/{enc.id}/discharge")
     assert r.status_code == 200 and r.json()["status"] == "DISCHARGED", r.text
     return enc
@@ -66,6 +67,12 @@ def test_checklist_items_belong_to_their_owner_and_handover(login, db):
     assert enc.id in {h["id"] for h in coord.get("/api/handovers").json()["items"]}
     assert doc.put(f"/api/readiness/{enc.id}/{mine}",
                    json={"status": "NOT_STARTED"}).status_code == 409  # locked after approval
+    # Care activities must be set up (scheduled / done / cancelled) before discharge
+    not_set = coord.post(f"/api/encounters/{enc.id}/discharge")
+    assert not_set.status_code == 422
+    assert not_set.json()["error"]["code"] == "activities_not_set_up"
+    assert detail["activities_to_set_up"] > 0
+    assert set_up_activities(coord, enc.id) == detail["activities_to_set_up"]
     blocked = coord.post(f"/api/encounters/{enc.id}/discharge")
     assert blocked.status_code == 422 and blocked.json()["error"]["code"] == "open_checklist_items"
     assert coord.put(f"/api/readiness/{enc.id}/{theirs}", json={"status": "DONE"}).status_code == 200
@@ -163,12 +170,21 @@ def test_discharge_activates_assigned_activities_with_due_dates(login, db):
     enc = _discharged_patient(login, db)
     ivs = db.scalars(select(Intervention).where(Intervention.encounter_id == enc.id)).all()
     db.expire_all()
-    assigned = [i for i in db.scalars(select(Intervention).where(
-        Intervention.encounter_id == enc.id)) if i.status.value == "ASSIGNED"]
-    assert assigned and len(assigned) == len(ivs)
-    assert all(i.due_at and i.assigned_coordinator_id for i in assigned)
+    # Set up before discharge, so every activity starts the follow-up already scheduled
+    scheduled = [i for i in db.scalars(select(Intervention).where(
+        Intervention.encounter_id == enc.id)) if i.status.value == "IN_PROGRESS"]
+    assert scheduled and len(scheduled) == len(ivs)
+    assert all(i.due_at and i.scheduled_for and i.assigned_coordinator_id for i in scheduled)
     rows = login("coordinator").get("/api/worklist").json()["items"]
     assert enc.id in {row["id"] for row in rows}
+
+
+def test_every_approved_plan_has_plain_language_instructions(login, db):
+    """A plan approved without Evaluate's AI draft still gets the standard patient guide."""
+    enc = _discharged_patient(login, db, 120)
+    plan = login("coordinator").get(f"/api/encounters/{enc.id}").json()["plan"]
+    assert plan["guide_text"] and "112" in plan["guide_text"]
+    assert plan["guide_ai_drafted"] is False
 
 
 def test_overdue_is_derived_not_completed(login, db):

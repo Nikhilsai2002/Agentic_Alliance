@@ -353,6 +353,11 @@
   box-shadow: 0 2px 8px rgba(11, 155, 108, 0.25);
 }
 .btn.primary:hover:not(:disabled) {
+  /* Keep the green fill: the generic .btn:hover above would otherwise paint it light grey
+     and hide the white text. */
+  background: var(--role-gradient);
+  border-color: transparent;
+  color: #ffffff;
   filter: brightness(1.06);
   transform: translateY(-1px);
   box-shadow: 0 6px 16px rgba(11, 155, 108, 0.3);
@@ -416,6 +421,17 @@ textarea:focus {
 textarea {
   min-height: 76px;
   resize: vertical;
+}
+/* Assistant composer: the rounded wrapper draws the border, not the textarea */
+textarea.chat-input,
+textarea.chat-input:focus {
+  min-height: 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  resize: none;
 }
 input[type="range"] {
   padding: 0;
@@ -836,6 +852,110 @@ table.data th.num {
   width: 100%;
   margin-bottom: var(--s2);
 }
+/* Diagnosis field: type a code or a disease name, pick from the list */
+.icd9-combo {
+  position: relative;
+}
+.icd9-options {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-glass);
+}
+.icd9-options li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 9px;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+.icd9-options li[aria-selected="true"],
+.icd9-options li:hover {
+  background: var(--role-accent-soft);
+}
+.icd9-options .code {
+  font-family: var(--font-num);
+  font-weight: 700;
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+}
+.icd9-options .note {
+  cursor: default;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+.icd9-options .note:hover { background: none; }
+
+/* ABHA panel on the admission form */
+.abha-box {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--role-accent);
+  border-radius: 0.875rem;
+  padding: var(--s3) var(--s4);
+  margin-top: var(--s3);
+  background: var(--surface);
+}
+.abha-box h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.abha-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: var(--s2) 0;
+}
+.abha-otp {
+  font-family: var(--font-num);
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+  max-width: 11ch;
+}
+.abha-demo {
+  font-size: 0.8rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 0.5rem;
+  padding: 4px 8px;
+  display: inline-block;
+}
+.abha-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--s2);
+  margin: var(--s2) 0;
+}
+.abha-counts div {
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  padding: 6px 10px;
+}
+.abha-counts b {
+  display: block;
+  font-family: var(--font-num);
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.abha-counts span {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+.abha-declare {
+  margin: var(--s2) 0;
+  padding-left: 18px;
+  font-size: 0.86rem;
+}
 .risk-block {
   display: flex;
   gap: var(--s5);
@@ -1011,4 +1131,37 @@ tr.row-alert td { background: var(--red-soft); }
   .kpi { padding: var(--s3); }
   .kpi-value { font-size: 1.5rem; }
   .drivers li { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* ------------------------------------------------------------------ success tick (readmit) */
+.success-tick-overlay {
+  position: fixed; inset: 0; z-index: 120;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(3px);
+  animation: tick-fade 0.2s ease-out both;
+}
+.success-tick-card {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 28px 40px; border-radius: 24px; background: var(--surface);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+}
+.success-tick { width: 120px; height: 120px; }
+.success-tick-circle {
+  fill: var(--brand-emerald);
+  transform-origin: 60px 60px;
+  animation: tick-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.success-tick-check {
+  fill: none; stroke: #ffffff; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 80; stroke-dashoffset: 80;
+  animation: tick-draw 0.45s ease-out 0.4s forwards;
+}
+.success-tick-title { font-weight: 800; font-size: 1.15rem; color: var(--ink); }
+.success-tick-detail { font-size: 0.85rem; color: var(--ink-2); }
+@keyframes tick-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tick-pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+@keyframes tick-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .success-tick-overlay, .success-tick-circle { animation: none; }
+  .success-tick-check { animation: none; stroke-dashoffset: 0; }
 }

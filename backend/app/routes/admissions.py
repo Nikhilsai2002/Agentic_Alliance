@@ -4,6 +4,7 @@ intake, stay updates and clinical report uploads.
 Risk is NOT scored here: the doctor triggers "Evaluate for discharge".
 """
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -19,14 +20,24 @@ from app.models import (
     Encounter,
     EncounterStatus,
     Notification,
-    OutcomeStatus,
     Patient,
     Role,
     User,
 )
 from app.routes.common import get_encounter
 from app.security import STAFF, require_role
-from app.services import audit_chain, beds, icd9, identity, knowledge, present, workflow
+from app.services import (
+    abha,
+    audit_chain,
+    beds,
+    icd9,
+    identity,
+    knowledge,
+    present,
+    report_summary,
+    scoping,
+)
+from app.services import readmission as readmission_svc
 
 router = APIRouter(tags=["front desk"])
 FRONT = (Role.FRONT_DESK,)
@@ -56,11 +67,14 @@ class AdmissionIn(BaseModel):
     assigned_coordinator_id: int | None = None
     admission_type_id: int = Field(ge=1, le=8)
     admission_source_id: int = Field(ge=1, le=26)
-    time_in_hospital: int = Field(ge=1, le=30)
-    num_lab_procedures: int = Field(ge=0, le=200)
-    num_procedures: int = Field(ge=0, le=10)
-    num_medications: int = Field(ge=0, le=100)
-    number_diagnoses: int = Field(ge=1, le=20)
+    # "This stay" counts are not known at the front desk. Left empty, length of stay and the
+    # number of diagnoses are derived when the doctor evaluates; the rest stay missing and
+    # the model uses its typical value (and reports lower input completeness).
+    time_in_hospital: int | None = Field(None, ge=1, le=30)
+    num_lab_procedures: int | None = Field(None, ge=0, le=200)
+    num_procedures: int | None = Field(None, ge=0, le=10)
+    num_medications: int | None = Field(None, ge=0, le=100)
+    number_diagnoses: int | None = Field(None, ge=1, le=20)
     number_outpatient: int = Field(ge=0, le=50)
     number_emergency: int = Field(ge=0, le=50)
     number_inpatient: int = Field(ge=0, le=30)
@@ -73,6 +87,7 @@ class AdmissionIn(BaseModel):
     diabetesMed: str = "No"
     insulin: str = "No"
     is_synthetic: bool = True
+    abha_profile_id: int | None = None  # a verified ABHA (link or create) to attach
 
     @field_validator("aadhaar")
     @classmethod
@@ -176,14 +191,16 @@ LOOKUP = (Role.FRONT_DESK, Role.CLINICIAN, Role.COORDINATOR, Role.ADMIN)
 
 @router.get("/api/icd9/search")
 def icd9_search(q: str = Query("", max_length=100), _: User = Depends(require_role(*LOOKUP))):
-    """ICD-9 dictionary: by code ('428', '250.0') or by disease words ('heart failure')."""
-    return {"query": q, "items": icd9.search(q), "total_codes": len(icd9.codes())}
+    """ICD-9 dictionary: by code ('428', '250.0'), disease words ('heart failure') or
+    everyday words ('heart attack', 'feaver'): spelling is corrected and reported."""
+    out = icd9.search_meta(q)
+    return {"query": q, **out, "total_codes": len(icd9.codes())}
 
 
 @router.get("/api/icd9/code/{code}")
 def icd9_code(code: str, _: User = Depends(require_role(*LOOKUP))):
     c = icd9.normalize(code)
-    return {"code": c, "valid_format": bool(icd9.CODE_RE.match(c)), "name": icd9.name(c)}
+    return {"code": c, "valid_format": bool(icd9.CODE_RE.match(c)), "name": icd9.display_name(c)}
 
 
 class SuggestIn(BaseModel):
@@ -313,16 +330,24 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
     fields["max_glu_serum"] = body.max_glu_serum or None
     readmission = info.get("within_30_days", False)
     prev_id = info["last_discharge"]["encounter_id"] if readmission else None
+    consent = abha.attach(db, body.abha_profile_id, patient, user) if body.abha_profile_id else None
+    history = (consent.summary_json or {}) if consent else {}
+    if history:
+        # ABHA records may include this hospital's own visits, so take the larger count
+        # rather than adding the two (no double counting).
+        for k in ("inpatient", "emergency", "outpatient"):
+            fields[f"number_{k}"] = max(fields[f"number_{k}"] or 0, history.get(k) or 0)
     if info.get("last_discharge"):
         # One more prior inpatient stay than recorded at the last visit
-        fields["number_inpatient"] = max(body.number_inpatient,
+        fields["number_inpatient"] = max(fields["number_inpatient"],
                                          (info["last_discharge"]["number_inpatient"] or 0) + 1)
     enc = Encounter(patient_id=patient.id, department_id=dept.id, is_synthetic=body.is_synthetic,
                     attending_clinician_id=doctor.id, assigned_coordinator_id=coord.id if coord else None,
+                    coordinator_assigned_at=clock.now() if coord else None,
                     ward=ward, bed_number=bed,
                     is_readmission=readmission, readmission_of_id=prev_id,
                     high_priority=readmission, medications_json={"insulin": body.insulin},
-                    **fields)
+                    abha_consent_id=consent.id if history else None, **fields)
     db.add(enc)
     db.flush()
     digits = mrn[1:] if re.fullmatch(r"P\d+", mrn) else None
@@ -332,8 +357,8 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
     enc.encounter_code = code
 
     if readmission:
-        # Close the loop: the previous stay's 30-day outcome is now a verified readmission
-        workflow.record_outcome(db, db.get(Encounter, prev_id), OutcomeStatus.READMITTED_30D, user)
+        # Close the loop: 30-day outcome READMITTED, old follow-ups and escalations closed
+        readmission_svc.close_previous(db, db.get(Encounter, prev_id), enc, user)
     db.add(Notification(user_id=doctor.id, kind="readmission" if readmission else "new_patient",
                         title=(f"30-day READMISSION assigned to you: {patient.full_name} ({code})"
                                if readmission else
@@ -342,7 +367,7 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
     audit_chain.record(db, user, "encounter.admit", "encounter", enc.id, {
         "mrn": mrn, "department": dept.name, "doctor_id": doctor.id,
         "coordinator_id": coord.id if coord else None, "readmission": readmission,
-        "readmission_of": prev_id})
+        "readmission_of": prev_id, "abha_history": bool(history)})
     db.commit()
     return {**present.encounter_summary(db, enc), "readmission": readmission}
 
@@ -393,6 +418,8 @@ def assign(encounter_id: int, body: AssignIn, db: Session = Depends(get_db),
     before = {"doctor": enc.attending_clinician_id, "coordinator": enc.assigned_coordinator_id}
     enc.attending_clinician_id = doctor.id
     enc.assigned_coordinator_id = coord.id if coord else None
+    if before["coordinator"] != enc.assigned_coordinator_id:
+        enc.coordinator_assigned_at = clock.now() if coord else None
     if before["doctor"] != doctor.id:
         db.add(Notification(user_id=doctor.id, kind="new_patient", ref=f"encounter:{enc.id}",
                             title=f"Patient assigned to you: {enc.patient.full_name} "
@@ -409,9 +436,11 @@ def assign(encounter_id: int, body: AssignIn, db: Session = Depends(get_db),
 async def upload_report(patient_id: int, file: UploadFile = File(...),
                         kind: str = Form("lab"), encounter_id: int | None = Form(None),
                         db: Session = Depends(get_db),
-                        user: User = Depends(require_role(*FRONT))):
+                        user: User = Depends(require_role(Role.COORDINATOR))):
+    """Lab reports and clinical notes are uploaded by the patient's care coordinator (the
+    Front Desk sees the patient's ABHA records instead)."""
     p = db.get(Patient, patient_id)
-    if not p:
+    if not p or not any(scoping.can_see(user, e) for e in p.encounters):
         raise HTTPException(404, {"code": "not_found", "message": "Patient not found"})
     if kind not in ("lab", "clinical_note", "other"):
         raise HTTPException(422, {"code": "bad_kind", "message": "kind: lab, clinical_note or other"})
@@ -443,28 +472,48 @@ def list_reports(patient_id: int, db: Session = Depends(get_db),
                  user: User = Depends(require_role(Role.FRONT_DESK, Role.CLINICIAN,
                                                    Role.COORDINATOR, Role.ADMIN))):
     p = db.get(Patient, patient_id)
-    if not p:
+    if not p or not any(scoping.can_see(user, e) for e in p.encounters):
         raise HTTPException(404, {"code": "not_found", "message": "Patient not found"})
     return [present.report_out(r, db) for r in db.scalars(
         select(ClinicalReport).where(ClinicalReport.patient_id == patient_id)
         .order_by(ClinicalReport.id.desc()))]
 
 
+# Doctors and care coordinators read reports (extracted text and the original file).
+READERS = (Role.FRONT_DESK, Role.CLINICIAN, Role.COORDINATOR, Role.ADMIN)
+
+
+def _report(db: Session, report_id: int, user: User) -> ClinicalReport:
+    r = db.get(ClinicalReport, report_id)
+    p = db.get(Patient, r.patient_id) if r else None
+    if not r or not p or not any(scoping.can_see(user, e) for e in p.encounters):
+        raise HTTPException(404, {"code": "not_found", "message": "Report not found"})
+    return r
+
+
 @router.get("/api/reports/{report_id}/file")
 def report_file(report_id: int, db: Session = Depends(get_db),
-                _: User = Depends(require_role(Role.FRONT_DESK, Role.CLINICIAN, Role.ADMIN))):
-    r = db.get(ClinicalReport, report_id)
-    if not r:
-        raise HTTPException(404, {"code": "not_found", "message": "Report not found"})
+                user: User = Depends(require_role(*READERS))):
+    r = _report(db, report_id, user)
+    # Headers are latin-1: an ASCII fallback plus the UTF-8 name (RFC 6266), so names with
+    # dashes or Indic letters do not break the download
+    ascii_name = r.filename.encode("ascii", "replace").decode().replace('"', "'")
     return Response(r.data, media_type=r.content_type, headers={
-        "Content-Disposition": f'inline; filename="{r.filename}"',
+        "Content-Disposition": f'inline; filename="{ascii_name}"; '
+                               f"filename*=UTF-8''{quote(r.filename)}",
         "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/api/reports/{report_id}/text")
 def report_text(report_id: int, db: Session = Depends(get_db),
-                _: User = Depends(require_role(Role.FRONT_DESK, Role.CLINICIAN, Role.ADMIN))):
-    r = db.get(ClinicalReport, report_id)
-    if not r:
-        raise HTTPException(404, {"code": "not_found", "message": "Report not found"})
+                user: User = Depends(require_role(*READERS))):
+    r = _report(db, report_id, user)
     return {**present.report_out(r, db), "text": r.text}
+
+
+@router.post("/api/reports/{report_id}/summary")
+def report_ai_summary(report_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(require_role(*READERS))):
+    """AI summary of one report. Who may use it is set only in Admin -> AI Governance
+    ("Uploaded report summaries"); a role not ticked there gets 403 ai_feature_disabled."""
+    return report_summary.summarise(db, _report(db, report_id, user), user)

@@ -24,6 +24,7 @@ from app.ml.features import build_features
 from app.models import (
     Appointment,
     AuditLog,
+    CarePlan,
     ClinicalReview,
     Consent,
     Department,
@@ -183,10 +184,11 @@ def admin_summary(
     window_admissions = [e for e in scoped_encs if _in_window(e.admitted_at, start, end)]
     window_discharges = [e for e in scoped_encs if _in_window(e.discharged_at, start, end)]
 
+    evaluated_ids = {e.id for e in scoped_encs if e.evaluated_at}
     window_evals = [
         rp
         for rp in db.scalars(select(RiskPrediction))
-        if rp.encounter_id in scoped_enc_ids and _in_window(rp.created_at, start, end)
+        if rp.encounter_id in evaluated_ids and _in_window(rp.created_at, start, end)
     ]
     ai_drafted_count = len(
         {
@@ -323,6 +325,56 @@ def admin_summary(
 
 
 # ------------------------------------------------------------------ FRONT DESK
+PHONE_BOOKING = "phone_booking"
+LATE_AFTER = dt.timedelta(hours=2)  # a booked slot this far in the past counts as missed
+RESCUE_DAYS = 14  # missed check-ups older than this drop off the rescue call list
+
+
+def _late(a: Appointment, now: dt.datetime) -> bool:
+    return a.status == "BOOKED" and a.starts_at < now - LATE_AFTER
+
+
+def _mask(phone: str | None) -> str:
+    return f"•••• {phone[-4:]}" if phone else "No phone"
+
+
+def booking_out(db: Session, a: Appointment, now: dt.datetime) -> dict:
+    dept = db.get(Department, a.department_id) if a.department_id else None
+    return {
+        "id": a.id, "encounter_id": None, "encounter_code": None, "patient_id": None,
+        "patient_name": a.caller_name, "mrn": None, "phone_masked": _mask(a.caller_phone),
+        "department": dept.name if dept else "—", "department_id": a.department_id,
+        "starts_at": present.iso(a.starts_at),
+        "location": a.location or (f"{dept.name} OPD" if dept else "OPD"),
+        "reason": a.reason, "status": "MISSED" if _late(a, now) else a.status,
+        "is_synthetic": a.is_synthetic, "source": a.source,
+    }
+
+
+def booking_calls(db: Session, appts: list[Appointment], now: dt.datetime) -> list[dict]:
+    """Front Desk call list: a reminder call for check-ups in the next 24 hours, and a
+    rescue call to offer a new slot for missed ones (last 14 days)."""
+    calls = []
+    for a in appts:
+        missed = a.status == "MISSED" or _late(a, now)
+        if missed and a.starts_at >= now - dt.timedelta(days=RESCUE_DAYS):
+            title, priority = "Missed check-up: offer a new slot", "URGENT"
+        elif a.status == "BOOKED" and now - LATE_AFTER <= a.starts_at <= now + dt.timedelta(hours=24):
+            title, priority = "Check-up reminder call", "TODAY"
+        else:
+            continue
+        b = booking_out(db, a, now)
+        calls.append({
+            "id": a.id, "appointment_id": a.id, "encounter_id": None, "encounter_code": None,
+            "patient_id": None, "patient_name": a.caller_name, "mrn": "New caller",
+            "department": b["department"], "phone_masked": b["phone_masked"],
+            "has_phone": bool(a.caller_phone), "language": "en", "task_title": title,
+            "due_at": b["starts_at"], "priority": priority, "overdue": missed,
+            "is_synthetic": a.is_synthetic,
+        })
+    return calls
+
+
 @router.get("/api/analytics/front-desk-summary")
 def front_desk_summary(
     days: int = Query(30, ge=1, le=365),
@@ -330,11 +382,14 @@ def front_desk_summary(
     end_date: str | None = None,
     department_id: int | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_role(Role.FRONT_DESK, Role.COORDINATOR, Role.ADMIN)),
+    user: User = Depends(require_role(Role.FRONT_DESK, Role.COORDINATOR, Role.ADMIN)),
 ):
     start, end = _date_window(days, start_date, end_date)
     now = clock.now()
     day_ago = now - dt.timedelta(hours=24)
+    # Front Desk: appointments and calls are only the check-ups they booked for callers who
+    # are not yet patients. Admitted patients' calls belong to their care coordinator.
+    front_desk = user.role == Role.FRONT_DESK
 
     enc_q = select(Encounter)
     if department_id:
@@ -352,19 +407,20 @@ def front_desk_summary(
         1 for p in db.scalars(select(Patient)) if p.created_at >= day_ago
     )
 
-    appts = [
-        a
-        for a in db.scalars(select(Appointment).order_by(Appointment.starts_at))
-        if a.encounter_id in enc_ids
-    ]
-    upcoming_appts = [
-        a for a in appts if a.status == "BOOKED" and a.starts_at >= now - dt.timedelta(hours=2)
-    ]
-    missed_appts = [
-        a
-        for a in appts
-        if a.status == "MISSED" or (a.status == "BOOKED" and a.starts_at < now - dt.timedelta(hours=2))
-    ]
+    if front_desk:
+        appts = list(db.scalars(select(Appointment).where(
+            Appointment.source == PHONE_BOOKING, Appointment.booked_by == user.id)
+            .order_by(Appointment.starts_at)))
+        if department_id:
+            appts = [a for a in appts if a.department_id == department_id]
+    else:
+        appts = [
+            a
+            for a in db.scalars(select(Appointment).order_by(Appointment.starts_at))
+            if a.encounter_id in enc_ids
+        ]
+    upcoming_appts = [a for a in appts if a.status == "BOOKED" and not _late(a, now)]
+    missed_appts = [a for a in appts if a.status == "MISSED" or _late(a, now)]
 
     consents = list(db.scalars(select(Consent)))
     by_patient_consent: dict[int, list[Consent]] = {}
@@ -402,8 +458,8 @@ def front_desk_summary(
         for iv in db.scalars(select(Intervention))
         if iv.encounter_id in enc_ids
         and iv.status in (IS.APPROVED, IS.ASSIGNED, IS.IN_PROGRESS, IS.ESCALATED)
-    ]
-    calls = []
+    ] if not front_desk else []
+    calls = booking_calls(db, appts, now) if front_desk else []
     for iv in ivs:
         enc = enc_map[iv.encounter_id]
         overdue = workflow.is_overdue(iv, now)
@@ -436,8 +492,10 @@ def front_desk_summary(
     calls.sort(key=lambda c: (c["priority"] != "URGENT", c["due_at"] or "9999"))
 
     def _appt_out(a: Appointment) -> dict:
+        if a.source == PHONE_BOOKING:
+            return booking_out(db, a, now)
         enc = enc_map[a.encounter_id]
-        is_late = a.status == "BOOKED" and a.starts_at < now - dt.timedelta(hours=2)
+        is_late = _late(a, now)
         return {
             "id": a.id,
             "encounter_id": enc.id,
@@ -450,6 +508,7 @@ def front_desk_summary(
             "location": a.location or f"{enc.department.name} OPD",
             "status": "MISSED" if is_late else a.status,
             "is_synthetic": a.is_synthetic,
+            "source": a.source,
         }
 
     pend_s = (MessageStatus.PENDING, MessageStatus.SENDING)
@@ -527,7 +586,9 @@ class BookAppointmentIn(BaseModel):
 def book_appointment(
     body: BookAppointmentIn,
     db: Session = Depends(get_db),
-    user: User = Depends(require_role(Role.FRONT_DESK, Role.COORDINATOR, Role.ADMIN)),
+    # Follow-ups for admitted/discharged patients are booked by their care team; the Front
+    # Desk books check-ups for new callers with /api/front-desk/bookings instead.
+    user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN)),
 ):
     enc = get_encounter(db, body.encounter_id, user)
     starts = body.starts_at if body.starts_at.tzinfo else body.starts_at.replace(tzinfo=dt.UTC)
@@ -556,6 +617,93 @@ def book_appointment(
         "location": appt.location,
         "status": appt.status,
     }
+
+
+class BookingIn(BaseModel):
+    caller_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=10, max_length=16)
+    department_id: int
+    starts_at: dt.datetime
+    reason: str = Field("General check-up", min_length=2, max_length=200)
+    location: str | None = Field(None, max_length=120)
+
+
+def _phone10(raw: str) -> str:
+    d = "".join(ch for ch in raw if ch.isdigit())
+    if len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    if len(d) != 10 or d[0] not in "6789":
+        raise HTTPException(422, {"code": "bad_phone",
+                                  "message": "Enter the caller's 10-digit mobile number"})
+    return d
+
+
+def existing_patient_by_phone(db: Session, phone10: str) -> Patient | None:
+    return db.scalar(select(Patient).where(Patient.phone_e164.like(f"%{phone10}")).limit(1))
+
+
+@router.post("/api/front-desk/bookings", status_code=201)
+def book_checkup(body: BookingIn, db: Session = Depends(get_db),
+                 user: User = Depends(require_role(Role.FRONT_DESK))):
+    """Front Desk: book a check-up for someone who phoned in and is not yet a patient."""
+    phone = _phone10(body.phone)
+    starts = body.starts_at if body.starts_at.tzinfo else body.starts_at.replace(tzinfo=dt.UTC)
+    if starts < clock.now() - dt.timedelta(minutes=5):
+        raise HTTPException(422, {"code": "past_time", "message": "Choose a future date and time"})
+    dept = db.get(Department, body.department_id)
+    if not dept or not dept.is_active:
+        raise HTTPException(422, {"code": "bad_department", "message": "Choose an active department"})
+    p = existing_patient_by_phone(db, phone)
+    if p:
+        raise HTTPException(409, {
+            "code": "existing_patient",
+            "message": f"This number belongs to existing patient {p.mrn}. Their follow-up "
+                       "visits are booked by their care coordinator."})
+    clash = db.scalar(select(Appointment).where(
+        Appointment.source == PHONE_BOOKING, Appointment.caller_phone == f"+91{phone}",
+        Appointment.status == "BOOKED", Appointment.starts_at >= clock.now() - LATE_AFTER))
+    if clash:
+        raise HTTPException(409, {
+            "code": "already_booked",
+            "message": f"This caller already has a check-up on {present.iso(clash.starts_at)[:16]}. "
+                       "Reschedule that one instead."})
+    a = Appointment(encounter_id=None, starts_at=starts, status="BOOKED", is_synthetic=True,
+                    source=PHONE_BOOKING, caller_name=" ".join(body.caller_name.split()),
+                    caller_phone=f"+91{phone}", department_id=dept.id,
+                    reason=body.reason.strip(), booked_by=user.id,
+                    location=(body.location or "").strip() or f"{dept.name} OPD")
+    db.add(a)
+    db.flush()
+    audit_chain.record(db, user, "appointment.book_caller", "appointment", a.id, {
+        "department": dept.name, "starts_at": starts.isoformat(), "phone": _mask(a.caller_phone)})
+    db.commit()
+    return booking_out(db, a, clock.now())
+
+
+class BookingUpdateIn(BaseModel):
+    action: str = Field(pattern="^(arrived|no_show|cancel|reschedule)$")
+    starts_at: dt.datetime | None = None
+
+
+@router.patch("/api/front-desk/bookings/{appointment_id}")
+def update_booking(appointment_id: int, body: BookingUpdateIn, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(Role.FRONT_DESK))):
+    a = db.get(Appointment, appointment_id)
+    if not a or a.source != PHONE_BOOKING or a.booked_by != user.id:
+        raise HTTPException(404, {"code": "not_found", "message": "Booking not found"})
+    if body.action == "reschedule":
+        if not body.starts_at:
+            raise HTTPException(422, {"code": "time_required", "message": "Choose the new time"})
+        starts = body.starts_at if body.starts_at.tzinfo else body.starts_at.replace(tzinfo=dt.UTC)
+        if starts < clock.now() - dt.timedelta(minutes=5):
+            raise HTTPException(422, {"code": "past_time", "message": "Choose a future date and time"})
+        a.starts_at, a.status = starts, "BOOKED"
+    else:
+        a.status = {"arrived": "COMPLETED", "no_show": "MISSED", "cancel": "CANCELLED"}[body.action]
+    audit_chain.record(db, user, f"appointment.{body.action}", "appointment", a.id,
+                       {"starts_at": a.starts_at.isoformat(), "status": a.status})
+    db.commit()
+    return booking_out(db, a, clock.now())
 
 
 class ConsentIn(BaseModel):
@@ -671,6 +819,11 @@ def create_wa_link(
 
 
 # ------------------------------------------------------------------ DOCTOR
+REJECT_REASONS = {"already_arranged": "Already arranged", "patient_declined": "Patient declined",
+                  "clinical_judgement": "Clinical judgement", "data_wrong": "Data is wrong",
+                  "other": "Other"}
+
+
 @router.get("/api/analytics/doctor-summary")
 def doctor_summary(
     days: int = Query(30, ge=1, le=365),
@@ -811,20 +964,25 @@ def doctor_summary(
     reason_counts: dict[str, int] = {}
     for rv in reviews:
         if rv.reason_code:
-            reason_counts[rv.reason_code] = reason_counts.get(rv.reason_code, 0) + 1
+            label = f"Rejected: {REJECT_REASONS.get(rv.reason_code, rv.reason_code)}"
+            reason_counts[label] = reason_counts.get(label, 0) + 1
+    # Every plan this doctor decided in the window, so the chart moves with their own work
+    modified_count = sum(
+        1
+        for p in db.scalars(select(CarePlan).where(CarePlan.encounter_id.in_(enc_ids)))
+        if (p.approved_with_changes is True or p.status == ReviewStatus.MODIFIED)
+        and _in_window(p.approved_at or p.created_at, start, end)
+    )
+    if modified_count:
+        reason_counts["Edited AI plan before approving"] = modified_count
     override_reasons = [
         {"reason": k, "count": v}
         for k, v in sorted(reason_counts.items(), key=lambda kv: -kv[1])
     ]
-    modified_count = sum(
-        1
-        for p in plans.values()
-        if p and p.approved_with_changes is True and _in_window(p.approved_at, start, end)
-    )
 
     # Risk trajectories per patient (from RiskPrediction history)
     trajectories = []
-    for enc in inpatients[:25]:
+    for enc in [e for e in inpatients if e.evaluated_at][:25]:
         hist = list(
             db.scalars(
                 select(RiskPrediction)

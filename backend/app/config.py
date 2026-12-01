@@ -67,6 +67,32 @@ class Settings(BaseSettings):
     llm_model: str = "openai/gpt-oss-120b"
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_timeout_seconds: float = 45.0
+    # Staff assistant: its own (smaller, faster) model so chat never uses up the plan-drafting
+    # model's per-minute token quota on the provider's free tier.
+    assistant_model: str = "openai/gpt-oss-20b"
+    # Two calls at most per question; kept well under the Vercel → Render proxy timeout
+    assistant_timeout_seconds: float = 12.0
+    # Claude: fallback provider used when Groq is unconfigured, rate-limited or failing
+    anthropic_api_key: str = ""
+    claude_model: str = "claude-opus-5-5"
+    claude_effort: str = "low"  # drafting short JSON: speed over depth
+
+    # Follow-up reminders (coordinator-triggered, WhatsApp)
+    reminder_batch_max: int = 50  # patients per send
+    reminder_daily_max: int = 200  # reminders per coordinator per day
+    whatsapp_reminder_template: str = "follow_up_reminder"  # Meta-approved template name
+    whatsapp_template_language: str = "en"
+
+    # ABHA (Ayushman Bharat Health Account, ABDM).
+    #   simulator    - offline: OTPs are shown on screen, demo ABHA accounts and records;
+    #                  nothing leaves the hospital
+    #   abdm_sandbox - the NHA sandbox; needs ABDM_CLIENT_ID/ABDM_CLIENT_SECRET and an
+    #                  HIU registration (not wired in this prototype)
+    abha_mode: str = "simulator"
+    abdm_client_id: str = ""
+    abdm_client_secret: str = ""
+    abha_history_months: int = 12  # records requested per consent (matches "past year")
+    abha_consent_days: int = 30  # consent validity; fetched records are erased after it
 
     # Seed passwords (demo only)
     seed_admin_password: str = ""

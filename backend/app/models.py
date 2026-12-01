@@ -11,18 +11,22 @@ import datetime as dt
 import enum
 
 from sqlalchemy import (
+    DDL,
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     Text,
     TypeDecorator,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -208,6 +212,8 @@ class Encounter(Base):
     encounter_code: Mapped[str | None] = mapped_column(String(20), unique=True)  # ENC1024
     attending_clinician_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     assigned_coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # When the coordinator was (last) assigned: orders the coordinator's patient list
+    coordinator_assigned_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
     ward: Mapped[str | None] = mapped_column(String(40))
     bed_number: Mapped[str | None] = mapped_column(String(20))
     discharge_disposition: Mapped[str | None] = mapped_column(String(60))
@@ -247,6 +253,8 @@ class Encounter(Base):
     diabetesMed: Mapped[str | None] = mapped_column(String(4))
     insulin: Mapped[str | None] = mapped_column(String(10))
     medications_json: Mapped[dict | None] = mapped_column(JSON)  # 23 UCI med columns (U05)
+    # Prior-year visit counts came (partly) from ABHA records under this consent
+    abha_consent_id: Mapped[int | None] = mapped_column(ForeignKey("abha_consents.id"))
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
     patient: Mapped[Patient] = relationship(back_populates="encounters")
@@ -551,14 +559,25 @@ class Touchpoint(Base):
 
 
 class Appointment(Base):
+    """Either a post-discharge follow-up for an admitted patient (encounter_id set, booked
+    by the care team) or a check-up booked by the Front Desk for a caller who is not yet a
+    patient (source "phone_booking": caller name, phone and department instead)."""
+
     __tablename__ = "appointments"
     id: Mapped[int] = mapped_column(primary_key=True)
-    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    encounter_id: Mapped[int | None] = mapped_column(ForeignKey("encounters.id"), index=True)
     starts_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     location: Mapped[str | None] = mapped_column(String(120))
     # BOOKED | COMPLETED | MISSED | CANCELLED
     status: Mapped[str] = mapped_column(String(20), default="BOOKED")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    source: Mapped[str] = mapped_column(String(20), default="follow_up")  # | phone_booking
+    caller_name: Mapped[str | None] = mapped_column(String(120))
+    caller_phone: Mapped[str | None] = mapped_column(String(20))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    reason: Mapped[str | None] = mapped_column(String(200))
+    booked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime, default=_now)
 
 
 class SimClock(Base):
@@ -640,3 +659,129 @@ class AppSetting(Base):
     value_json: Mapped[dict] = mapped_column(JSON)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+# ------------------------------------------------------------------ staff assistant (chatbot)
+ASSISTANT_NO_UPDATE_SQLITE = (
+    "CREATE TRIGGER IF NOT EXISTS assistant_messages_append_only "
+    "BEFORE UPDATE ON assistant_messages "
+    "BEGIN SELECT RAISE(ABORT, 'assistant_messages is append-only'); END")
+ASSISTANT_NO_UPDATE_PG = [
+    "CREATE OR REPLACE FUNCTION assistant_messages_append_only() RETURNS trigger AS $$ "
+    "BEGIN RAISE EXCEPTION 'assistant_messages is append-only'; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS assistant_messages_append_only ON assistant_messages",
+    "CREATE TRIGGER assistant_messages_append_only BEFORE UPDATE ON assistant_messages "
+    "FOR EACH ROW EXECUTE FUNCTION assistant_messages_append_only()",
+]
+
+
+class AssistantMessage(Base):
+    """One chat turn with the staff assistant. Append-only at database level (trigger).
+
+    `content` is stored with phone numbers, Aadhaar numbers and emails masked.
+    CHECK constraints keep sender/mode to known values and cap content length.
+    """
+
+    __tablename__ = "assistant_messages"
+    __table_args__ = (
+        CheckConstraint("sender IN ('user', 'assistant')", name="ck_assistant_sender"),
+        CheckConstraint("mode IN ('ai', 'rules', 'blocked')", name="ck_assistant_mode"),
+        CheckConstraint("length(content) BETWEEN 1 AND 4000", name="ck_assistant_content_len"),
+        Index("ix_assistant_user_time", "user_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    conversation_id: Mapped[str] = mapped_column(String(36), index=True)
+    sender: Mapped[str] = mapped_column(String(10))
+    content: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(10))
+    tools_json: Mapped[list | None] = mapped_column(JSON)  # tools run + encounter ids referenced
+    guardrails_json: Mapped[list | None] = mapped_column(JSON)  # guardrails that fired
+    links_json: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+# ------------------------------------------------------------------ ABHA (ABDM)
+class AbhaProfile(Base):
+    """A verified ABHA account (linked by OTP, or created with Aadhaar OTP).
+
+    Created before the admission is saved (patient_id empty) and attached on admit.
+    The Aadhaar number is never stored here either.
+    """
+
+    __tablename__ = "abha_profiles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients.id"), unique=True)
+    abha_number: Mapped[str] = mapped_column(String(17), unique=True)  # 91-1234-5678-9012
+    abha_address: Mapped[str | None] = mapped_column(String(80), unique=True)  # name@sbx
+    full_name: Mapped[str] = mapped_column(String(120))
+    gender: Mapped[str | None] = mapped_column(String(20))
+    year_of_birth: Mapped[int | None] = mapped_column(Integer)
+    mobile_masked: Mapped[str | None] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(10))  # linked | created
+    kyc_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Simulator only: which Aadhaar fingerprint owns this ABHA (one ABHA per Aadhaar)
+    sim_aadhaar_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class AbhaTxn(Base):
+    """One OTP transaction (link, create or consent approval). Single use, 10 minutes."""
+
+    __tablename__ = "abha_txns"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # link | create | consent
+    ref: Mapped[str | None] = mapped_column(String(80))
+    otp_hash: Mapped[str] = mapped_column(String(64))
+    payload_json: Mapped[dict | None] = mapped_column(JSON)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class AbhaConsent(Base):
+    """Health-information consent (ABDM consent artefact): purpose, record types, period,
+    expiry and the date fetched records are erased."""
+
+    __tablename__ = "abha_consents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("abha_profiles.id"), index=True)
+    patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(20), default="CAREMGT")
+    hi_types: Mapped[list] = mapped_column(JSON)
+    date_from: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    date_to: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    erase_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(String(12), default="REQUESTED")
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=_now)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    # Derived counts for the model; kept after the raw records are erased
+    summary_json: Mapped[dict | None] = mapped_column(JSON)
+
+
+class AbhaRecord(Base):
+    """One health record received under a consent. Erased at the consent's erase_at."""
+
+    __tablename__ = "abha_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    consent_id: Mapped[int] = mapped_column(ForeignKey("abha_consents.id"), index=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("abha_profiles.id"), index=True)
+    hi_type: Mapped[str] = mapped_column(String(30))  # DischargeSummary, OPConsultation, ...
+    encounter_class: Mapped[str | None] = mapped_column(String(10))  # IMP | EMER | AMB
+    facility: Mapped[str | None] = mapped_column(String(120))
+    record_date: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    title: Mapped[str] = mapped_column(String(200))
+    codes: Mapped[list | None] = mapped_column(JSON)  # ICD-9 codes
+    data_json: Mapped[dict | None] = mapped_column(JSON)
+    erase_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+
+
+event.listen(AssistantMessage.__table__, "after_create",
+             DDL(ASSISTANT_NO_UPDATE_SQLITE).execute_if(dialect="sqlite"))
+for _stmt in ASSISTANT_NO_UPDATE_PG:
+    event.listen(AssistantMessage.__table__, "after_create",
+                 DDL(_stmt.replace("%", "%%")).execute_if(dialect="postgresql"))

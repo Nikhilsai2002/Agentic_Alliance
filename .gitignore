@@ -21,3 +21,10 @@ backend/data/
 # Node
 node_modules/
 frontend/dist/
+
+# Local server logs
+*.log
+*.log.out
+
+# Raw UCI download (rebuild the committed cohort with app.uci_cohort)
+docs/samples/diabetes+130-us+hospitals+for+years+1999-2008*/

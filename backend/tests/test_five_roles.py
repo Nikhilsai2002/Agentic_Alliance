@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.ml import paths
 from app.models import Department, User
 from app.services import llm
+from tests.helpers import set_up_activities
 from tests.test_admission_clock_reset import admission
 
 pytestmark = pytest.mark.skipif(not paths.MODEL_PATH.exists(), reason="model not trained")
@@ -63,7 +64,7 @@ def test_evaluate_with_guidelines_reports_and_ai(login, db, fake_ai):
     assert g.status_code == 201 and g.json()["indexed"]
     assert admin.get("/api/guidelines/search?q=pharmacist medicines").json()["results"]
     e = _admit(fd, db)
-    rep = fd.post(f"/api/patients/{e['patient']['id']}/reports", data={"kind": "lab"},
+    rep = login("coordinator").post(f"/api/patients/{e['patient']['id']}/reports", data={"kind": "lab"},
                   files={"file": ("lab.txt", b"HbA1c 9.1 percent. Creatinine normal. "
                                              b"Potassium 4.1.", "text/plain")})
     assert rep.status_code == 201 and rep.json()["indexed"]
@@ -138,6 +139,20 @@ def test_approve_discharge_hold_packet_translation(login, db, fake_ai):
     notes = coord.get("/api/notifications").json()["items"]
     note = next(n for n in notes if n["ref"] == f"handover:{e['id']}")
     assert coord.post(f"/api/notifications/{note['id']}/read").json()["read"] is True
+    # Before discharge: one in-hospital item done, one cancelled (reason), the rest scheduled
+    ivs = coord.get(f"/api/encounters/{e['id']}").json()["plan"]["interventions"]
+    first, second = [i for i in ivs if i["status"] == "APPROVED"][:2]
+    assert coord.put(f"/api/interventions/{first['id']}/status",
+                     json={"status": "COMPLETED"}).status_code == 200
+    assert coord.put(f"/api/interventions/{second['id']}/status",
+                     json={"status": "CANCELLED"}).status_code == 422  # reason required
+    assert coord.put(f"/api/interventions/{second['id']}/status",
+                     json={"status": "CANCELLED", "comment": "Already arranged by GP"}
+                     ).status_code == 200
+    past = coord.put(f"/api/interventions/{ivs[-1]['id']}/schedule",
+                     json={"scheduled_for": "2000-01-01T10:00:00+00:00"})
+    assert past.status_code == 422
+    set_up_activities(coord, e["id"])
     done = coord.post(f"/api/encounters/{e['id']}/discharge",
                       json={"reason": "Transport by family; teach-back on the phone"})
     assert done.status_code == 200 and done.json()["status"] == "DISCHARGED", done.text
@@ -148,7 +163,8 @@ def test_approve_discharge_hold_packet_translation(login, db, fake_ai):
     assert sent.json()["status"] == "SIMULATED" and "अनुवर्ती" in sent.json()["text"]
     rows = coord.get("/api/worklist").json()["items"]
     assert e["id"] in {x["id"] for x in rows}
-    iv = next(i for i in coord.get(f"/api/interventions?encounter_id={e['id']}").json()["items"])
+    iv = next(i for i in coord.get(f"/api/interventions?encounter_id={e['id']}").json()["items"]
+              if i["status"] == "IN_PROGRESS")  # reschedule one set up before discharge
     s = coord.put(f"/api/interventions/{iv['id']}/schedule",
                   json={"scheduled_for": "2030-01-01T10:00:00Z"})
     assert s.json()["display_label"] == "Scheduled"
@@ -183,14 +199,17 @@ def test_insights_endpoints(login, db):
 def test_report_upload_rejects_bad_files(login, db):
     fd = login("frontdesk")
     e = _admit(fd, db)
-    bad = fd.post(f"/api/patients/{e['patient']['id']}/reports",
+    co = login("coordinator")
+    bad = co.post(f"/api/patients/{e['patient']['id']}/reports",
                   files={"file": ("x.exe", b"MZ....", "application/octet-stream")})
     assert bad.status_code == 422
-    fake_pdf = fd.post(f"/api/patients/{e['patient']['id']}/reports",
+    fake_pdf = co.post(f"/api/patients/{e['patient']['id']}/reports",
                        files={"file": ("x.pdf", b"not a pdf", "application/pdf")})
     assert fake_pdf.status_code == 422
-    assert login("coordinator").post(f"/api/patients/{e['patient']['id']}/reports",
-                                     files={"file": ("a.txt", b"x" * 50, "text/plain")}
-                                     ).status_code == 403
+    # Only the care coordinator uploads reports; the front desk and doctors cannot
+    for role in ("frontdesk", "clinician"):
+        assert login(role).post(f"/api/patients/{e['patient']['id']}/reports",
+                                files={"file": ("a.txt", b"x" * 50, "text/plain")}
+                                ).status_code == 403
     assert db.scalar(select(User).where(User.username == "frontdesk"))
     io.BytesIO()

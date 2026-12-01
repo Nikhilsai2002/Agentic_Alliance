@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorText, put } from "../../api";
-import { ReportsPanel } from "../../components/reports";
+import { AbhaRecords } from "../../components/AbhaRecords";
+import { ReadmissionBanner, ReadmitButton } from "../../components/Readmit";
 import { Field, PageHeader, Section, StatusChip, Synthetic, useToast } from "../../components/ui";
 import { date, dateTime } from "../../format";
 import type { FrontDeskRecord, StaffOption } from "../../types";
@@ -13,7 +14,7 @@ const DOCTOR_STATUS: Record<string, string> = {
   APPROVED: "Discharged", PLAN_DECIDED: "Plan decided",
 };
 
-/** Front Desk view: registration, contact, stay, routing and reports. No risk or plan. */
+/** Front Desk view: registration, contact, stay, routing and ABHA reports. No risk or plan. */
 export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload: () => void }) {
   const toast = useToast();
   const [stay, setStay] = useState({ discharge_disposition: d.discharge_disposition ?? "",
@@ -55,10 +56,13 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
                     {d.is_readmission && <span className="badge band-high">30-day readmission</span>}
                     <StatusChip status={d.status} />
                     <StatusChip status={d.doctor_status === "HELD" ? "OVERDUE" : d.doctor_status === "APPROVED" ? "COMPLETED" : "PENDING"} label={DOCTOR_STATUS[d.doctor_status]} />
+                    <ReadmitButton e={d} link={d.readmission_link} />
                   </div>} />
+      <ReadmissionBanner link={d.readmission_link} />
       <div className="grid-2">
         <Section title="Clinical reports" tour="fd-reports">
-          <ReportsPanel patientId={d.patient.id} encounterId={d.id} reports={d.reports} canUpload onChange={reload} />
+          <p className="muted" style={{ marginTop: 0 }}>Reports from the patient's ABHA, fetched with their consent. Lab reports and clinical notes are uploaded by the care coordinator.</p>
+          <AbhaRecords encounterId={d.id} compact />
         </Section>
         <Section title="Routing">
           <Field label="Attending doctor">

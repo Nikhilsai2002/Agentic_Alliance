@@ -15,7 +15,7 @@ from app.services import audit_chain, bands, llm, present
 
 router = APIRouter(tags=["ai governance"])
 ADMIN = require_role(Role.ADMIN)
-AI_ACTIONS = ["encounter.evaluate", "plan.translate", "ai.code_lookup",
+AI_ACTIONS = ["encounter.evaluate", "plan.translate", "ai.code_lookup", "assistant.chat",
               "settings.ai_governance.update",
               "settings.bands.update", "guideline.upload", "guideline.update", "guideline.delete"]
 
@@ -27,7 +27,9 @@ def _view(db: Session) -> dict:
     return {
         **cfg,
         "provider": {"name": s.llm_provider or "not configured", "configured": gov.provider_ready(),
-                     "key_hint": f"…{key[-4:]}" if key else None, "base_url": s.llm_base_url},
+                     "key_hint": f"…{key[-4:]}" if key else None, "base_url": s.llm_base_url,
+                     "fallback": {"name": "claude", "model": s.claude_model,
+                                  "configured": llm.claude_enabled()}},
         "models": gov.MODELS,
         "catalogue": [{"key": k, **v} for k, v in gov.FEATURES.items()],
         "role_choices": gov.ROLE_CHOICES,
@@ -40,7 +42,7 @@ def _view(db: Session) -> dict:
                                 .where(GuidelineDoc.is_active.is_(True)))},
         "safeguards": [
             "AI never sets risk, triage, readiness or discharge; doctors decide.",
-            "AI text is labelled and must be reviewed and approved by a doctor.",
+            "AI-drafted plans and guides must be reviewed and approved by a doctor.",
             "Only de-identified clinical fields are sent (no names, MRNs or phone numbers).",
             "Medicine doses in AI output are rejected automatically.",
             "If the AI is off or fails, fixed rules and templates are used instead.",

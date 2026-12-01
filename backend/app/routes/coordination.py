@@ -23,7 +23,7 @@ from app.models import (
 )
 from app.routes.common import get_encounter
 from app.security import STAFF, require_role
-from app.services import audit_chain, present, scoping, workflow
+from app.services import audit_chain, present, readmission, scoping, workflow
 
 router = APIRouter(tags=["coordination"])
 COORD = (Role.COORDINATOR, Role.ADMIN)
@@ -47,13 +47,18 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
         overdue = [iv for iv in ivs if workflow.is_overdue(iv, now)]
         due = [iv for iv in ivs if iv.status in workflow.ACTIVE_STATUSES and iv not in overdue]
         dues = sorted(iv.due_at for iv in active if iv.due_at)
+        upcoming = sorted((iv for iv in active if iv.due_at), key=lambda iv: iv.due_at)
         open_esc = db.scalar(select(Escalation).where(
             Escalation.encounter_id == enc.id, Escalation.status != EscalationStatus.RESOLVED))
         coords = sorted({present.user_name(db, iv.assigned_coordinator_id) or "Unassigned"
                          for iv in active})
+        again = readmission.readmitted_as(db, enc)
         rows.append({
             **present.encounter_summary(db, enc),
             "next_due": present.iso(dues[0]) if dues else None,
+            # The suggested interventions themselves, soonest first (worklist shows them)
+            "next_activity": upcoming[0].description if upcoming else None,
+            "activities": [iv.description for iv in upcoming],
             "next_due_hours": round((dues[0] - now).total_seconds() / 3600, 1) if dues else None,
             "pending_tasks": len(active), "overdue_tasks": len(overdue),
             "due_tasks": len(due),  # pending and not yet overdue
@@ -63,8 +68,10 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
             # every activity counts for "assigned to me", including completed ones
             "assigned_coordinator_ids": sorted({iv.assigned_coordinator_id for iv in ivs
                                                 if iv.assigned_coordinator_id}),
-            "task_status": ("ESCALATED" if open_esc else "OVERDUE" if overdue
-                            else "PENDING" if active else "COMPLETED"),
+            "readmitted_as": ({"id": again.id, "encounter_code": again.encounter_code}
+                              if again else None),
+            "task_status": ("READMITTED" if again else "ESCALATED" if open_esc
+                            else "OVERDUE" if overdue else "PENDING" if active else "COMPLETED"),
         })
     return rows
 
@@ -101,7 +108,10 @@ def worklist(band: str | None = None, department_id: int | None = None,
         rows = [r for r in rows if coordinator_id in r["assigned_coordinator_ids"]]
     # Risk-prioritised: highest predicted risk first, then earliest due date.
     # Escalated / overdue rows are highlighted in the UI rather than reordered.
-    rows.sort(key=lambda r: (-(r["risk"]["probability"] if r["risk"] else 0),
+    # Prioritised: open work first (escalated, overdue, pending), highest risk first within
+    # it; finished or readmitted plans go to the bottom.
+    rows.sort(key=lambda r: (r["task_status"] in ("COMPLETED", "READMITTED"),
+                             -(r["risk"]["probability"] if r["risk"] else 0),
                              r["next_due"] or "9999"))
     return {"items": rows, "total": len(rows)}
 

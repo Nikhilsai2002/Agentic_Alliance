@@ -35,8 +35,9 @@ const BAND_META: Record<Band, { cls: string; icon: ReactNode; label: string }> =
 export function RiskBadge({ band, probability }: { band: Band | null | undefined; probability?: number }) {
   if (!band) {
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-2 text-ink-2 border border-[color:var(--line)]">
-        <Minus className="w-3 h-3" aria-hidden="true" /> Not scored
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-2 text-ink-2 border border-[color:var(--line)]"
+            title="Risk appears after the doctor selects Evaluate for discharge">
+        <Minus className="w-3 h-3" aria-hidden="true" /> Awaiting evaluation
       </span>
     );
   }
@@ -74,6 +75,7 @@ const STATUS_TONE: Record<string, "ok" | "info" | "warn" | "alert" | "neutral"> 
   NOT_STARTED: "warn",
   OVERDUE: "alert",
   ESCALATED: "alert",
+  READMITTED: "alert",
   OPEN: "alert",
   NOT_FIT_FOR_DISCHARGE: "alert",
   BLOCKED: "alert",

@@ -12,6 +12,8 @@ import { EscalationCard } from "../Escalations";
 import { FrontDeskRecordView } from "../frontdesk/FrontDeskRecord";
 import { DoctorWorkspace } from "./DoctorWorkspace";
 import { DischargeChecklist } from "../../components/checklist";
+import { AbhaRecords } from "../../components/AbhaRecords";
+import { ReadmissionBanner, ReadmitButton } from "../../components/Readmit";
 
 type Reload = () => void;
 
@@ -35,6 +37,7 @@ export function PatientRecord() {
     { id: "reports", label: "Reports", count: d.reports.length },
     { id: "demographics", label: "Demographics" },
     { id: "history", label: "Medical history" },
+    { id: "abha", label: "ABHA records" },
     { id: "encounters", label: "Encounters", count: d.encounters.length },
     { id: "risk", label: "Risk prediction" },
     { id: "xai", label: "Explainable AI" },
@@ -55,19 +58,22 @@ export function PatientRecord() {
           <StatusChip status={d.readiness} label={d.readiness_label} />
           <StatusChip status={d.status} />
           {user?.role === "coordinator" && (d.status === "DISCHARGED" || d.handover_pending) && <Link className="btn primary small" to={`/care/${d.id}`}>{d.handover_pending ? "Open discharge handover" : "Open care plan"}</Link>}
+          {(user?.role === "coordinator" || user?.role === "clinician") && <ReadmitButton e={d} link={d.readmission_link} />}
         </div>} />
+      <ReadmissionBanner link={d.readmission_link} />
       <Tabs tabs={tabs} active={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
       {tab === "discharge" && <DoctorWorkspace d={d} reload={reload} canAct={doctor} />}
       {tab === "reports" && (
         <Section title="Clinical reports">
-          <ReportsPanel patientId={d.patient.id} reports={d.reports} canUpload={false} onChange={reload} />
+          <ReportsPanel patientId={d.patient.id} encounterId={d.id} reports={d.reports} canUpload={user?.role === "coordinator"} onChange={reload} />
         </Section>
       )}
-      {tab === "overview" && <Overview d={d} clinical={clinical} reload={reload} go={(t) => setParams({ tab: t })} />}
+      {tab === "overview" && <Overview d={d} go={(t) => setParams({ tab: t })} />}
       {tab === "demographics" && <Demographics d={d} />}
       {tab === "history" && <History d={d} />}
+      {tab === "abha" && <AbhaRecords encounterId={d.id} />}
       {tab === "encounters" && <Encounters d={d} />}
-      {tab === "risk" && <Risk d={d} clinical={clinical} reload={reload} />}
+      {tab === "risk" && <Risk d={d} clinical={clinical} reload={reload} go={(t) => setParams({ tab: t })} />}
       {tab === "xai" && <Xai d={d} />}
       {tab === "plan" && <PlanTab d={d} clinical={false} reload={reload} />}
       {tab === "review" && <Review d={d} clinical={clinical} reload={reload} />}
@@ -78,17 +84,20 @@ export function PatientRecord() {
 }
 
 /* ------------------------------------------------------------------ overview (30-second brief) */
-function Overview({ d, clinical, reload, go }: { d: EncounterDetail; clinical: boolean; reload: Reload; go: (t: string) => void }) {
+function Overview({ d, go }: { d: EncounterDetail; go: (t: string) => void }) {
   const open = d.readiness_items.filter((i) => i.status !== "DONE" && i.status !== "NA");
   const p = d.prediction;
   return (
     <div className="grid-2">
       <Section title="Readmission risk" actions={<button className="btn small" onClick={() => go("risk")}>Details</button>}>
-        {p ? <RiskBlock d={d} /> : <NoScore d={d} clinical={clinical} reload={reload} />}
+        {p ? <RiskBlock d={d} /> : <NoScore d={d} go={go} />}
       </Section>
-      <Section title="Why: top factors" actions={<button className="btn small" onClick={() => go("xai")}>Full explanation</button>}>
+      <Section title="Why: top risk drivers" actions={d.explanation ? <button className="btn small" onClick={() => go("xai")}>Full explanation</button> : undefined}>
         {d.explanation ? <DriverList drivers={[...d.explanation.increases.slice(0, 3), ...d.explanation.decreases.slice(0, 2)]} />
-          : <p className="muted">Score unavailable, so there is no explanation yet.</p>}
+          : <p className="muted">The top risk drivers appear after the doctor's evaluation.</p>}
+      </Section>
+      <Section title="Care team">
+        <CareTeam d={d} />
       </Section>
       <Section title={`Discharge readiness gaps (${open.length})`} actions={<button className="btn small" onClick={() => go("review")}>Checklist</button>}>
         <p><StatusChip status={d.readiness} label={d.readiness_label} /> {d.readiness_reason && <span className="muted"> · {d.readiness_reason}</span>}</p>
@@ -116,22 +125,32 @@ function Overview({ d, clinical, reload, go }: { d: EncounterDetail; clinical: b
   );
 }
 
-function NoScore({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean; reload: Reload }) {
-  const toast = useToast();
-  async function score() {
-    try {
-      await post(`/api/predictions/score/${d.id}`);
-      toast("ok", "Risk scored");
-      reload();
-    } catch (e) {
-      toast("error", errorText(e));
-    }
-  }
+/** Before the doctor's evaluation there is no risk: admission tests and work-up come first. */
+function NoScore({ d, go }: { d: EncounterDetail; go: (t: string) => void }) {
+  const { user } = useAuth();
   return (
     <div>
-      <p className="muted">Not scored yet.</p>
-      {clinical && d.status === "ADMITTED" && <button className="btn primary" onClick={score}>Score readmission risk</button>}
+      <p style={{ marginTop: 0 }}><strong>Awaiting the doctor's evaluation.</strong></p>
+      <p className="muted">The readmission risk and its top drivers appear once the doctor selects <em>Evaluate for discharge</em>, after the admission tests and work-up.</p>
+      {user?.role === "clinician" && d.status === "ADMITTED" && (
+        <button className="btn primary" onClick={() => go("discharge")}>Go to Discharge review</button>
+      )}
     </div>
+  );
+}
+
+/** Who looks after this stay: attending doctor and the assigned care coordinator. */
+function CareTeam({ d }: { d: EncounterDetail }) {
+  const c = d.care_coordinator;
+  return (
+    <dl className="kv">
+      <dt>Attending doctor</dt><dd>{d.attending ?? "Not assigned"}</dd>
+      <dt>Care coordinator</dt>
+      <dd>{c ? <>{c.full_name}{!c.is_active && <span className="muted"> (inactive)</span>}</> : <span className="overdue-flag">Not assigned yet</span>}</dd>
+      {c && <><dt>Coordinator's department</dt><dd>{c.department}</dd></>}
+      {c && <><dt>Contact</dt><dd className="mono" style={{ fontSize: "0.85rem" }}>{c.email}</dd></>}
+      <dt>Evaluated</dt><dd>{d.evaluated_at ? `${dateTime(d.evaluated_at)}${d.evaluated_by ? ` by ${d.evaluated_by}` : ""}` : "Not yet"}</dd>
+    </dl>
   );
 }
 
@@ -194,6 +213,7 @@ function History({ d }: { d: EncounterDetail }) {
         ) : <p className="muted">No diabetes medicines recorded.</p>}
       </Section>
       <Section title="Previous visits (prior year)">
+        {h.prior_year_visits.from_abha && <p className="muted" style={{ marginTop: 0 }}>Includes records fetched from ABHA with the patient's consent (see the ABHA records tab).</p>}
         <dl className="kv">
           <dt>Inpatient stays</dt><dd>{h.prior_year_visits.inpatient ?? "—"}</dd>
           <dt>Emergency visits</dt><dd>{h.prior_year_visits.emergency ?? "—"}</dd>
@@ -227,7 +247,7 @@ function Encounters({ d }: { d: EncounterDetail }) {
   );
 }
 
-function Risk({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean; reload: Reload }) {
+function Risk({ d, clinical, reload, go }: { d: EncounterDetail; clinical: boolean; reload: Reload; go: (t: string) => void }) {
   const toast = useToast();
   const p = d.prediction;
   async function rescore() {
@@ -242,7 +262,7 @@ function Risk({ d, clinical, reload }: { d: EncounterDetail; clinical: boolean; 
   return (
     <div className="grid-2">
       <Section title="Readmission risk assessment" actions={clinical && d.status === "ADMITTED" && p ? <button className="btn small" onClick={rescore}>Re-score</button> : undefined}>
-        {p ? <RiskBlock d={d} /> : <NoScore d={d} clinical={clinical} reload={reload} />}
+        {p ? <RiskBlock d={d} /> : <NoScore d={d} go={go} />}
         {p && (
           <dl className="kv" style={{ marginTop: 12 }}>
             <dt>Patient</dt><dd>{d.patient.mrn}</dd>
@@ -293,8 +313,7 @@ function Xai({ d }: { d: EncounterDetail }) {
   const up = x.increases.slice(0, 2).map((i) => i.label.toLowerCase());
   return (
     <>
-      <p className="label-offline">{x.label}. {x.scope_note}</p>
-      <div className="grid-2" style={{ marginTop: 12 }}>
+      <div className="grid-2">
         <Section title="Factors raising the predicted risk">
           {x.increases.length ? <DriverList drivers={x.increases} /> : <p className="muted">None.</p>}
         </Section>
@@ -381,7 +400,6 @@ function PlanActivities({ plan }: { plan: Plan }) {
             <span className="spacer" />
             <span className="muted">{i.due_at ? `Due ${dateTime(i.due_at)}` : `Due ${i.due_offset_days} day(s) after discharge`}</span>
           </div>
-          {i.rationale && <p className="muted" style={{ marginTop: 4 }}>Why: {i.rationale}</p>}
           {i.assigned_coordinator && <p className="muted">Assigned to {i.assigned_coordinator}</p>}
         </div>
       ))}

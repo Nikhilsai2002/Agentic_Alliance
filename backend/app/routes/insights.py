@@ -82,6 +82,32 @@ def front_desk_dashboard(db: Session = Depends(get_db),
     }
 
 
+# ------------------------------------------------------------------ Care coordinator intake
+@router.get("/api/dashboard/coordinator/intake")
+def coordinator_intake(db: Session = Depends(get_db),
+                       user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN))):
+    """30-day readmissions among the coordinator's own patients, and intake still waiting
+    for a coordinator (or a doctor) in their department. Admin sees every department."""
+    now = clock.now()
+    encs = list(db.scalars(select(Encounter)))
+    coord = user.role == Role.COORDINATOR
+    in_dept = (lambda e: not user.department_id or e.department_id == user.department_id)  # noqa: E731
+    mine = (lambda e: not coord or (e.assigned_coordinator_id == user.id and in_dept(e)))  # noqa: E731
+    readmits = [e for e in encs if e.is_readmission and mine(e)
+                and e.admitted_at >= now - dt.timedelta(days=30)]
+    admitted = [e for e in encs if e.status == EncounterStatus.ADMITTED]
+    waiting = [e for e in admitted
+               if (not e.assigned_coordinator_id and (not coord or in_dept(e)))
+               or (not e.attending_clinician_id and mine(e))]
+
+    def rows(xs):
+        return sorted((present.encounter_summary(db, e) for e in xs),
+                      key=lambda r: r["admitted_at"], reverse=True)[:20]
+
+    scope = "All departments" if not coord or not user.department_id else user.department.name
+    return {"scope": scope, "readmissions": rows(readmits), "unassigned": rows(waiting)}
+
+
 # ------------------------------------------------------------------ Doctor
 @router.get("/api/dashboard/doctor")
 def doctor_dashboard(db: Session = Depends(get_db),
@@ -203,7 +229,9 @@ def admin_analytics(db: Session = Depends(get_db),
                                     .order_by(User.full_name))]
     plans = [p for p in db.scalars(select(CarePlan)) if p.approved_with_changes is not None]
     ai_plans = [p for p in db.scalars(select(CarePlan).where(CarePlan.llm_model.is_not(None)))]
-    preds = db.scalar(select(func.count(RiskPrediction.id)))
+    preds = db.scalar(select(func.count(RiskPrediction.id)).join(
+        Encounter, Encounter.id == RiskPrediction.encounter_id).where(
+        Encounter.evaluated_at.is_not(None)))
     verified = [o for o in outcomes.values() if o.status != OutcomeStatus.UNKNOWN]
     return {
         "funnel": funnel,
@@ -235,8 +263,11 @@ def admin_analytics(db: Session = Depends(get_db),
 @router.get("/api/admin/predictions")
 def prediction_log(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
                    db: Session = Depends(get_db), _: User = Depends(require_role(Role.ADMIN))):
-    total = db.scalar(select(func.count(RiskPrediction.id)))
-    rows = db.scalars(select(RiskPrediction).order_by(RiskPrediction.id.desc())
+    # Only predictions from a doctor's evaluation (earlier unevaluated scores stay hidden)
+    q = select(RiskPrediction).join(Encounter, Encounter.id == RiskPrediction.encounter_id) \
+        .where(Encounter.evaluated_at.is_not(None))
+    total = db.scalar(select(func.count()).select_from(q.subquery()))
+    rows = db.scalars(q.order_by(RiskPrediction.id.desc())
                       .offset((page - 1) * page_size).limit(page_size))
     items = []
     for p in rows:

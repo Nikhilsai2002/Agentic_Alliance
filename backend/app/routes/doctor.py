@@ -11,7 +11,9 @@ from app.db import get_db
 from app.models import (
     CarePlan,
     Encounter,
+    EncounterStatus,
     MessageEvent,
+    Patient,
     Readiness,
     Role,
     User,
@@ -28,24 +30,43 @@ QUEUE_STATES = {"AWAITING_EVALUATION", "READY_FOR_REVIEW", "HELD", "AWAITING_COO
 
 
 @router.get("/api/doctor/queue")
-def queue(status: str | None = None, mine: bool = True, db: Session = Depends(get_db),
-          user: User = Depends(require_role(*DOCTOR))):
-    """Assigned patients with their discharge-review state; readmissions and High risk first."""
-    q = scoping.scope_encounters(select(Encounter), user)
-    if mine and user.role == Role.CLINICIAN:
-        q = q.where(or_(Encounter.attending_clinician_id == user.id,
-                        Encounter.attending_clinician_id.is_(None)))
+def queue(status: str | None = None, search: str | None = None,
+          encounter_status: EncounterStatus | None = None, band: str | None = None,
+          readiness: str | None = None, plan_status: str | None = None,
+          db: Session = Depends(get_db), user: User = Depends(require_role(*DOCTOR))):
+    """"My patients": the stays this doctor is the attending for, newest admission first.
+    Filters mirror the patient directory; the status chips count within the other filters."""
+    q = scoping.scope_encounters(select(Encounter).join(Patient), user)
+    if user.role == Role.CLINICIAN:
+        q = q.where(Encounter.attending_clinician_id == user.id)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.where(or_(Patient.mrn.ilike(like), Patient.full_name.ilike(like),
+                        Encounter.encounter_code.ilike(like)))
+    if encounter_status:
+        q = q.where(Encounter.status == encounter_status)
+    if readiness:
+        try:
+            states = [Readiness(s.strip()) for s in readiness.split(",") if s.strip()]
+        except ValueError:
+            raise HTTPException(422, {"code": "bad_readiness",
+                                      "message": "Unknown readiness state"}) from None
+        q = q.where(Encounter.readiness.in_(states))
     rows = [present.encounter_summary(db, enc) for enc in db.scalars(q)]
+    if band:
+        rows = [r for r in rows if r["risk"] and r["risk"]["band"] == band.upper()]
+    if plan_status:
+        wanted_plan = {"APPROVED", "MODIFIED"} if plan_status == "APPROVED" else {plan_status}
+        rows = [r for r in rows if (r["plan_status"] or "NONE") in wanted_plan]
+    counts = {k: 0 for k in QUEUE_STATES}
+    for r in rows:
+        counts[r["doctor_status"]] += 1
     if status:
         wanted = {x.strip().upper() for x in status.split(",")}
         if not wanted <= QUEUE_STATES:
             raise HTTPException(422, {"code": "bad_status", "message": "Unknown queue status"})
         rows = [r for r in rows if r["doctor_status"] in wanted]
-    counts = {k: 0 for k in QUEUE_STATES}
-    for r in rows:
-        counts[r["doctor_status"]] += 1
-    rows.sort(key=lambda r: (not r["high_priority"], not r["is_readmission"],
-                             -(r["risk"]["probability"] if r["risk"] else -1)))
+    rows.sort(key=lambda r: r["admitted_at"] or "", reverse=True)
     return {"items": rows, "total": len(rows), "counts": counts}
 
 
@@ -132,7 +153,7 @@ def translate(plan_id: int, body: TranslateIn, db: Session = Depends(get_db),
     out = evaluation.translate_guide(db, plan, body.language, user)
     db.commit()
     return {"language": body.language, "language_name": evaluation.LANGUAGES[body.language],
-            **out, "label": "Machine translation (AI). Have a fluent speaker check it."}
+            **out}
 
 
 @router.get("/api/languages")

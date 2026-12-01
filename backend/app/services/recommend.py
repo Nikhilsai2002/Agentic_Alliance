@@ -72,5 +72,14 @@ def recommend(pred: RiskPrediction) -> list[dict]:
         if key in MED_ACTIONS and flags:
             reasons += [f"Flag: {f['text']}" for f in flags[:2]]
         out.append({"intervention_type": key, "description": desc, "due_offset_days": due,
-                    "rationale": "; ".join(reasons)})
+                    "rationale": _fit("; ".join(reasons))})
     return out
+
+
+RATIONALE_MAX = 300  # Intervention.rationale is String(300); Postgres rejects longer values
+
+
+def _fit(text: str, limit: int = RATIONALE_MAX) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rsplit(" ", 1)[0].rstrip(";, ") + "…"
