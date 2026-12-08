@@ -214,6 +214,12 @@ class Encounter(Base):
     assigned_coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     # When the coordinator was (last) assigned: orders the coordinator's patient list
     coordinator_assigned_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    # Day-30 close of the follow-up plan: completed | lost_to_follow_up (readmission closes
+    # it automatically as "readmitted")
+    follow_up_closed_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    follow_up_closed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    follow_up_closure: Mapped[str | None] = mapped_column(String(30))
+    follow_up_closure_note: Mapped[str | None] = mapped_column(Text)
     ward: Mapped[str | None] = mapped_column(String(40))
     bed_number: Mapped[str | None] = mapped_column(String(20))
     discharge_disposition: Mapped[str | None] = mapped_column(String(60))

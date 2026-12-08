@@ -1165,3 +1165,38 @@ tr.row-alert td { background: var(--red-soft); }
   .success-tick-overlay, .success-tick-circle { animation: none; }
   .success-tick-check { animation: none; stroke-dashoffset: 0; }
 }
+
+/* ---------------------------------------------------------------- coordinator flow */
+.wizard-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.wizard-step { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); color: var(--ink-2); font: inherit; text-align: left; cursor: pointer; }
+.wizard-step:hover { border-color: var(--line-strong); }
+.wizard-step.current { border-color: var(--role-accent); background: var(--role-accent-tint); color: var(--ink); font-weight: 600; }
+.wizard-step.done { color: var(--green-text); }
+.wizard-dot { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  border: 1px solid var(--line-strong); font-size: 0.8rem; font-weight: 600; background: var(--surface-2); }
+.wizard-step.current .wizard-dot { background: var(--role-accent); border-color: var(--role-accent); color: #fff; }
+.wizard-step.done .wizard-dot { background: var(--green-soft); border-color: var(--green-border); color: var(--green-text); }
+@media (max-width: 720px) { .wizard-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.fu-timeline { margin: 12px 0; }
+.fu-track { position: relative; height: 14px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--line); margin: 10px 0 4px; }
+.fu-elapsed { position: absolute; inset: 0 auto 0 0; border-radius: 7px; background: var(--role-accent-soft); }
+.fu-today { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: var(--role-accent-strong); }
+.fu-mark { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%;
+  background: var(--surface); border: 2px solid var(--info); box-shadow: 0 0 0 2px var(--surface); }
+.fu-mark.done { background: var(--green); border-color: var(--green); }
+.fu-mark.overdue { background: var(--red); border-color: var(--red); }
+.fu-mark.escalated { background: var(--amber-fill); border-color: var(--amber-border); }
+.fu-scale { display: flex; justify-content: space-between; font-size: 0.75rem; }
+.fu-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: 0.78rem; }
+.fu-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fu-legend .fu-mark { position: static; margin: 0; display: inline-block; box-shadow: none; }
+
+.today-group { margin-bottom: 14px; }
+.today-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); margin-bottom: 6px; color: inherit; text-decoration: none; }
+.today-row:hover { border-color: var(--role-accent); background: var(--role-accent-tint); }
+.today-row .grow { flex: 1; min-width: 0; }
+.today-row .cell-sub { display: block; }
+.today-day { flex: none; min-width: 64px; font-size: 0.78rem; color: var(--ink-2); text-align: right; }

@@ -125,6 +125,8 @@ export interface Escalation {
   minutes_open: number;
   sla_breached: boolean;
   assessment: string | null;
+  /** What the coordinator does next for the doctor's decision. */
+  next_step?: string | null;
   resolution_note: string | null;
   resolved_at: string | null;
 }
@@ -148,9 +150,33 @@ export interface ReadinessItem { item_key: string; label: string; status: string
 
 /** The stay this one readmits (`of`) and the stay that later readmitted it (`as`). */
 export interface ReadmissionLink {
-  window: { open: boolean; day: number | null; awaiting_patient?: string[] };
+  /** coordinator_block: why the coordinator may not readmit yet (doctor decision / consent). */
+  window: { open: boolean; day: number | null; coordinator_block?: string | null };
+  recommendation?: ReadmitRecommendation | null;
   of: { id: number; encounter_code: string; discharged_at: string | null; day_after_discharge: number | null } | null;
   as: { id: number; encounter_code: string; status: string; admitted_at: string; day_after_discharge: number | null } | null;
+}
+
+/** The doctor's "readmit" decision on an escalation, and the patient's answer. */
+export interface ReadmitRecommendation {
+  escalation_id: number;
+  by: string | null;
+  at: string | null;
+  note: string | null;
+  concern: string | null;
+  consent: { agreed: boolean; at: string | null; note: string | null; by: string | null } | null;
+}
+
+/** Day N of the 30-day follow-up after discharge and how the plan was closed. */
+export interface FollowUpWindow {
+  day: number;
+  length: number;
+  ends_at: string;
+  can_complete: boolean;
+  closed_at: string | null;
+  closure: "completed" | "lost_to_follow_up" | "readmitted" | null;
+  closure_label: string | null;
+  closure_note: string | null;
 }
 
 export interface EncounterDetail extends EncounterSummary {
@@ -186,6 +212,7 @@ export interface EncounterDetail extends EncounterSummary {
   handover_pending: boolean;
   /** Approved care activities not yet scheduled, done or cancelled (blocks discharge). */
   activities_to_set_up: number;
+  follow_up?: FollowUpWindow | null;
   follow_ups: FollowUp[];
   escalations: Escalation[];
   outcome: { status: string; verified_by: string | null; verified_at: string | null; is_simulated: boolean } | null;
@@ -211,7 +238,32 @@ export interface WorklistRow extends EncounterSummary {
   completed_tasks: number;
   escalated: boolean;
   assigned_coordinators: string[];
+  follow_up_day?: number | null;
   task_status: string;
+}
+
+/** The coordinator's "Today" queue (GET /api/coordination/today). */
+export interface TodayBase {
+  encounter_id: number;
+  encounter_code: string;
+  patient: { full_name: string; mrn: string };
+  department: string;
+  risk: RiskBrief | null;
+  day: number;
+}
+export interface TodayActivity extends TodayBase { activity_id: number; activity: string; activity_type: string; due_at: string; hours_to_due: number }
+export interface TodayEscalation extends TodayBase { escalation_id: number; severity: "RED" | "AMBER" | "GREEN"; concern: string | null; opened_at: string; status: string }
+export interface TodayReadmit extends TodayBase { recommendation: ReadmitRecommendation }
+export interface TodayQueue {
+  generated_at: string;
+  patients: number;
+  counts: Record<"overdue" | "due_today" | "readmit" | "waiting_on_doctor" | "ready_to_close" | "upcoming", number>;
+  overdue: TodayActivity[];
+  due_today: TodayActivity[];
+  readmit: TodayReadmit[];
+  waiting_on_doctor: TodayEscalation[];
+  ready_to_close: TodayBase[];
+  upcoming: TodayActivity[];
 }
 
 export interface Department {

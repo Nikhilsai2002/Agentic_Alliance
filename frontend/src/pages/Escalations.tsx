@@ -79,7 +79,8 @@ export function EscalationCard({ e, canAct, onChange }: { e: Escalation; canAct:
           {e.ack_at ? `Acknowledged by ${e.ack_by} at ${dateTime(e.ack_at)}` :
             `${e.sla_ack_minutes} min · open ${Math.round(e.minutes_open)} min${e.sla_breached ? " · SLA passed" : ""}`}
         </dd>
-        {e.assessment && <><dt>Clinical assessment</dt><dd>{ASSESSMENTS[e.assessment] ?? e.assessment}</dd></>}
+        {e.assessment && <><dt>Doctor's decision</dt><dd>{ASSESSMENTS[e.assessment] ?? e.assessment}</dd></>}
+        {e.next_step && e.status === "RESOLVED" && e.assessment !== "readmitted" && <><dt>Coordinator next step</dt><dd><strong>{e.next_step}</strong></dd></>}
         {e.resolution_note && <><dt>Note</dt><dd>{e.resolution_note}</dd></>}
         {e.resolved_at && <><dt>Resolved</dt><dd>{dateTime(e.resolved_at)}</dd></>}
       </dl>
@@ -98,6 +99,7 @@ export function EscalationCard({ e, canAct, onChange }: { e: Escalation; canAct:
             {Object.entries(ASSESSMENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
+        {assessment === "readmit" && <p className="notice warn">The care coordinator is notified, calls the patient, records their agreement and then readmits them. Doctor, coordinator and bed are assigned automatically.</p>}
         <Field label="Note"><textarea value={note} onChange={(x) => setNote(x.target.value)} /></Field>
         {err && <p className="error-text" role="alert">{err}</p>}
       </Dialog>

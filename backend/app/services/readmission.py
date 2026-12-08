@@ -117,22 +117,43 @@ class Check:
     problem: str | None  # why it cannot be readmitted, or None
 
 
-def awaiting_patient(db: Session, prev: Encounter) -> list[str]:
-    """The plan's closing steps (patient education, then appointment confirmation) that are
-    not yet completed. The coordinator readmits only after both, i.e. once the patient has
-    been told the warning signs and has agreed to come in. Plans without them are not held."""
-    plan = workflow.current_plan(db, prev.id)
-    if not plan:
-        return []
-    return [iv.description for iv in workflow.plan_interventions(db, plan.id)
-            if iv.intervention_type in workflow.CLOSING_STEPS
-            and iv.status not in (IS.COMPLETED, IS.REJECTED)
-            and not (iv.status == IS.CANCELLED and not iv.coordinator_comments)]
+def coordinator_gate(db: Session, prev: Encounter) -> str | None:
+    """Readmitting is a clinical decision. The coordinator readmits only after the doctor
+    has answered an escalation with "readmit" and the patient has agreed to come in. The
+    doctor and the front desk (an emergency arrival) are not held. None = allowed."""
+    esc = workflow.readmit_recommendation(db, prev)
+    if not esc:
+        return ("Readmission needs the doctor's decision: escalate the patient's symptoms and "
+                "the doctor can recommend readmission")
+    consent = (esc.assessment_json or {}).get("consent")
+    if not consent:
+        return "The doctor recommended readmission: record the patient's agreement first"
+    if not consent.get("agreed"):
+        return "The patient declined readmission; record their agreement if they change their mind"
+    return None
+
+
+def recommendation_out(db: Session, prev: Encounter) -> dict | None:
+    esc = workflow.readmit_recommendation(db, prev)
+    if not esc:
+        return None
+    a = esc.assessment_json or {}
+    consent = a.get("consent")
+    by = db.get(User, a["by"]) if a.get("by") else None
+    return {
+        "escalation_id": esc.id, "by": by.full_name if by else None,
+        "at": esc.resolved_at.isoformat() if esc.resolved_at else None,
+        "note": esc.resolution_note, "concern": esc.reported_concern,
+        "consent": None if not consent else {
+            "agreed": bool(consent.get("agreed")), "at": consent.get("at"),
+            "note": consent.get("note"),
+            "by": (db.get(User, consent["by"]).full_name if consent.get("by") else None)},
+    }
 
 
 def check(db: Session, prev: Encounter, user: User | None = None) -> Check:
-    """`user`: the coordinator must first complete the plan's closing steps (patient
-    agreement). The doctor and the front desk (e.g. an emergency arrival) are not held."""
+    """`user`: the coordinator also needs the doctor's readmit decision and the patient's
+    agreement (coordinator_gate). The doctor and the front desk are not held."""
     days = days_since_discharge(prev)
     day = int(days) + 1 if days is not None else None  # "day 5" = during the 5th day
     problem = None
@@ -146,9 +167,8 @@ def check(db: Session, prev: Encounter, user: User | None = None) -> Check:
     elif days is None or days > WINDOW_DAYS:
         problem = (f"More than {WINDOW_DAYS} days since discharge: admit as a new patient "
                    "from the front desk")
-    elif user is not None and user.role == Role.COORDINATOR and awaiting_patient(db, prev):
-        problem = ("Complete " + " and then ".join(f"\"{d}\"" for d in awaiting_patient(db, prev))
-                   + " first: readmit once the patient has agreed")
+    elif user is not None and user.role == Role.COORDINATOR:
+        problem = coordinator_gate(db, prev)
     return Check(prev, day, problem)
 
 
@@ -194,6 +214,9 @@ def close_previous(db: Session, prev: Encounter, enc: Encounter, user: User) -> 
     escalations resolved. Returns (activities cancelled, escalations resolved)."""
     now = clock.now()
     workflow.record_outcome(db, prev, OutcomeStatus.READMITTED_30D, user)
+    if not prev.follow_up_closed_at:
+        prev.follow_up_closed_at, prev.follow_up_closed_by = now, user.id
+        prev.follow_up_closure = "readmitted"
     days = (enc.admitted_at - prev.discharged_at).total_seconds() / 86400 \
         if prev.discharged_at and enc.admitted_at else None
     day = f"day {int(days) + 1}" if days is not None else "within 30 days"

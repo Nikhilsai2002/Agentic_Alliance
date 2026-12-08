@@ -14,7 +14,7 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
     <div className="table-wrap">
       <table className="data">
         <thead>
-          <tr><th>Patient</th><th>Risk</th><th>Department</th><th>Discharged</th><th>Next intervention</th><th>Next due</th>
+          <tr><th>Patient</th><th>Risk</th><th>Department</th><th>Follow-up</th><th>Next activity</th><th>Next due</th>
             <th className="num">Pending</th><th>Task status</th><th>Coordinator</th></tr>
         </thead>
         <tbody>
@@ -24,7 +24,9 @@ export function WorklistTable({ rows }: { rows: WorklistRow[] }) {
               <td><PatientCell e={r} /></td>
               <td><RiskBadge band={r.risk?.band} probability={r.risk?.probability} /></td>
               <td>{r.department.name}</td>
-              <td>{date(r.discharged_at)}</td>
+              <td>{r.task_status === "READMITTED" || r.task_status === "CLOSED" || !r.follow_up_day ? date(r.discharged_at)
+                : r.follow_up_day > 30 ? <span className="overdue-flag">Day {r.follow_up_day}: close it</span> : `Day ${r.follow_up_day} of 30`}
+                <span className="cell-sub">Discharged {date(r.discharged_at)}</span></td>
               <td>{r.next_activity ?? (r.task_status === "READMITTED" ? "Readmitted" : "—")}
                 {(r.activities?.length ?? 0) > 1 && <span className="cell-sub" title={r.activities!.slice(1).join(" · ")}>+{r.activities!.length - 1} more: {r.activities!.slice(1).join(", ")}</span>}</td>
               <td className={r.overdue_tasks || (r.next_due_hours != null && r.next_due_hours < 24) ? "overdue-flag" : ""}>
@@ -78,8 +80,8 @@ export function WorklistPage() {
 
   return (
     <>
-      <PageHeader title="Care coordination worklist"
-                  subtitle="Doctor-approved discharges: patients with open follow-up work first, highest predicted risk first within that. Red shows anything overdue, escalated or due within 24 hours." />
+      <PageHeader title="My patients"
+                  subtitle="Everyone discharged into 30-day follow-up: open work first, highest predicted risk first within that. Red shows anything overdue, escalated or due within 24 hours." />
       <Section title={data ? `${data.total} patients${activity ? ` with ${ACTIVITY_LABEL[activity] ?? activity}` : ""}` : "Patients"}
                actions={(band || dept || activity) && <button className="btn small" onClick={() => setParams(coordParam === "mine" ? {} : { coordinator: coordParam }, { replace: true })}>Clear filters</button>}>
         <div className="filters" data-tour="worklist">

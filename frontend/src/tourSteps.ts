@@ -46,14 +46,14 @@ export function tourSteps(role: Role, name: string): TourStep[] {
       ];
     case "coordinator":
       return [
-        { route: "/coordinator", title: `Welcome, ${first}`, body: "You carry out doctor-approved plans after discharge: deliver the discharge guide, make the calls and visits, and flag anyone who is getting worse." },
-        { route: "/coordinator", target: "kpis", title: "Your work at a glance", body: "Pending, overdue and completed activities, and escalated cases. Select a card to open the worklist with that filter." },
-        { route: "/coordinator", target: "co-readmissions", title: "Readmissions and intake", body: "Your patients readmitted within 30 days, and admitted patients in your department still waiting for a coordinator. Upload their lab reports and clinical notes from the patient's Reports tab." },
-        { route: "/worklist", target: "worklist", title: "Risk-prioritised worklist", body: "Highest predicted risk first. Red marks anything overdue, escalated or due within 24 hours. Open a patient to work their plan." },
-        { route: "/worklist", title: "Discharge packet and tasks", body: "On a patient's page: print or send the approved guide (SMS/WhatsApp are simulated), translate it if allowed, then move each task Pending → Scheduled → Completed. Record calls and tick Escalate if the patient reports a worrying symptom." },
-        { route: "/escalations", target: "escalation-filters", title: "Escalation status", body: "Follow each escalation from Open to Under review to Resolved." },
+        { route: "/coordinator", title: `Welcome, ${first}`, body: "You take patients home safely and keep them well for 30 days: hand over at discharge, make the follow-up calls, and bring the doctor in when someone gets worse." },
+        { route: "/coordinator", target: "kpis", title: "Today", body: "Your day in order: discharges waiting for you, overdue and due-today follow-ups, doctor decisions to act on, and plans ready to close on day 30." },
+        { route: "/handovers", title: "Discharges", body: "When the doctor approves a discharge, open the patient and work through 4 steps: review the plan, prepare the patient, schedule follow-ups, discharge." },
+        { route: "/worklist", target: "worklist", title: "My patients", body: "Everyone in 30-day follow-up, highest risk first, with the day of follow-up and the next activity." },
+        { route: "/worklist", title: "Calls and escalations", body: "Record each call as fine, no answer (retried automatically, the doctor is alerted after 3) or a concern for the doctor. The doctor decides: home advice, medicine change, earlier OPD visit or readmission." },
+        { route: "/escalations", target: "escalation-filters", title: "Readmission", body: "When the doctor recommends readmission, call the patient, record their agreement and readmit in one click. Emergency arrivals are readmitted by the front desk." },
         guideStep,
-        { title: "You're ready", body: "Start at the top of your worklist." },
+        { title: "You're ready", body: "Start at the top of Today." },
       ];
     case "leader":
       return [

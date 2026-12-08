@@ -30,6 +30,21 @@ def _discharged(login, db, i=590):
     return prev
 
 
+def _doctor_recommends_readmit(login, db, prev, agreed=True):
+    """Coordinator escalates, the doctor answers "readmit", the patient agrees (or not)."""
+    coord = login("coordinator")
+    r = coord.post("/api/escalations", json={"encounter_id": prev.id,
+                                            "concern": "Breathless, ankles swollen"})
+    assert r.status_code == 200, r.text
+    r = login("clinician").post(f"/api/escalations/{r.json()['id']}/assess",
+                                json={"assessment": "readmit", "note": "Bring in today"})
+    assert r.status_code == 200, r.text
+    r = coord.post(f"/api/encounters/{prev.id}/readmit-consent",
+                   json={"agreed": agreed, "note": None if agreed else "Wants to wait"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 def test_coordinator_readmits_on_day_15_everything_automatic(login, db):
     prev = _discharged(login, db)
     coord = login("coordinator")
@@ -43,6 +58,7 @@ def test_coordinator_readmits_on_day_15_everything_automatic(login, db):
         Intervention.status.in_([InterventionStatus.ASSIGNED, InterventionStatus.IN_PROGRESS]))).all()
     assert open_before
     clock.advance(14 * 86400 + 3600)  # during the 15th day after discharge
+    _doctor_recommends_readmit(login, db, prev)
 
     pv = coord.get(f"/api/encounters/{prev.id}/readmit-preview").json()
     assert pv["allowed"] and pv["day_after_discharge"] == 15
@@ -105,35 +121,81 @@ def test_readmit_day_29_ok_day_31_refused_and_front_desk_can_readmit(login, db):
                                json={"reason": "x" * 5}).status_code == 403
 
 
-def test_coordinator_readmits_only_after_education_then_appointment_confirmation(login, db):
+def test_coordinator_readmits_only_on_doctor_decision_and_patient_agreement(login, db):
     prev = _discharged(login, db, i=594)
-    plan_id = db.scalar(select(Intervention.plan_id).where(Intervention.encounter_id == prev.id))
-    # Add the two closing steps first, so ordering is not just insertion order
-    for key, desc in (("appointment_confirmation", "Appointment confirmation"),
-                      ("patient_education", "Patient education on warning signs and medicines")):
-        db.add(Intervention(plan_id=plan_id, encounter_id=prev.id, intervention_type=key,
-                            description=desc, due_offset_days=1,
-                            status=InterventionStatus.IN_PROGRESS, due_at=clock.now()))
-    db.commit()
     coord = login("coordinator")
-    ivs = coord.get(f"/api/encounters/{prev.id}").json()["plan"]["interventions"]
-    assert [i["intervention_type"] for i in ivs][-2:] == ["patient_education",
-                                                          "appointment_confirmation"]
-    link = coord.get(f"/api/encounters/{prev.id}").json()["readmission_link"]["window"]
-    assert link["awaiting_patient"] == ["Patient education on warning signs and medicines",
-                                        "Appointment confirmation"]
+    clock.advance(4 * 86400)  # day 5: no closing steps need to be done first
+    link = coord.get(f"/api/encounters/{prev.id}").json()["readmission_link"]
+    assert link["window"]["open"] and "doctor" in link["window"]["coordinator_block"]
     pv = coord.get(f"/api/encounters/{prev.id}/readmit-preview").json()
-    assert not pv["allowed"] and "Patient education" in pv["problem"]
+    assert not pv["allowed"] and "doctor" in pv["problem"]
     assert coord.post(f"/api/encounters/{prev.id}/readmit",
                       json={"reason": "Worse on call"}).status_code == 409
     # The doctor is not held (clinical decision)
     assert login("clinician").get(f"/api/encounters/{prev.id}/readmit-preview").json()["allowed"]
-    for iv in ivs[-2:]:
-        r = coord.put(f"/api/interventions/{iv['id']}/status", json={"status": "COMPLETED"})
-        assert r.status_code == 200, r.text
+    # No recommendation yet: consent cannot be recorded
+    assert coord.post(f"/api/encounters/{prev.id}/readmit-consent",
+                      json={"agreed": True}).status_code == 409
+
+    declined = _doctor_recommends_readmit(login, db, prev, agreed=False)
+    assert declined["recommendation"]["consent"]["agreed"] is False
+    assert "declined" in declined["window"]["coordinator_block"]
+    today = coord.get("/api/coordination/today").json()
+    assert all(r["encounter_id"] != prev.id for r in today["readmit"])
+
+    r = coord.post(f"/api/encounters/{prev.id}/readmit-consent", json={"agreed": True})
+    assert r.status_code == 200 and r.json()["window"]["coordinator_block"] is None
     assert coord.get(f"/api/encounters/{prev.id}/readmit-preview").json()["allowed"]
-    assert coord.post(f"/api/encounters/{prev.id}/readmit",
-                      json={"reason": "Patient agreed to come in"}).status_code == 201
+    r = coord.post(f"/api/encounters/{prev.id}/readmit",
+                   json={"reason": "Patient agreed to come in"})
+    assert r.status_code == 201, r.text
+    db.refresh(prev)
+    assert prev.follow_up_closure == "readmitted" and prev.follow_up_closed_at
+
+
+def test_unanswered_calls_retry_then_escalate(login, db):
+    prev = _discharged(login, db, i=595)
+    coord = login("coordinator")
+    iv = db.scalar(select(Intervention).where(
+        Intervention.encounter_id == prev.id,
+        Intervention.status.in_([InterventionStatus.ASSIGNED, InterventionStatus.IN_PROGRESS])))
+    for attempt in (1, 2):
+        r = coord.post("/api/followups", json={"encounter_id": prev.id, "intervention_id": iv.id,
+                                               "contact_successful": False})
+        assert r.status_code == 200, r.text
+        assert r.json()["next_follow_up_at"] and f"attempt {attempt + 1}" in r.json()["next_action"]
+        db.refresh(iv)
+        assert iv.status == InterventionStatus.IN_PROGRESS and iv.due_at > clock.now()
+    r = coord.post("/api/followups", json={"encounter_id": prev.id, "intervention_id": iv.id,
+                                           "contact_successful": False})
+    assert r.json()["escalation_id"]
+    db.refresh(iv)
+    assert iv.status == InterventionStatus.ESCALATED
+    today = coord.get("/api/coordination/today").json()
+    assert any(w["encounter_id"] == prev.id for w in today["waiting_on_doctor"])
+
+
+def test_close_follow_up_on_day_30(login, db):
+    prev = _discharged(login, db, i=596)
+    coord = login("coordinator")
+    url = f"/api/encounters/{prev.id}/close-follow-up"
+    r = coord.post(url, json={"closure": "completed"})
+    assert r.status_code == 409 and "day 30" in r.text
+    assert coord.post(url, json={"closure": "lost_to_follow_up"}).status_code == 422
+    clock.advance(30 * 86400 + 60)
+    assert any(x["encounter_id"] == prev.id
+               for x in coord.get("/api/coordination/today").json()["ready_to_close"])
+    r = coord.post(url, json={"closure": "completed", "note": "Recovered well"})
+    assert r.status_code == 200, r.text
+    assert r.json()["closure"] == "completed"
+    db.refresh(prev)
+    assert db.scalar(select(Outcome).where(Outcome.encounter_id == prev.id)).status.value == \
+        "NOT_READMITTED_30D"
+    assert not db.scalars(select(Intervention).where(
+        Intervention.encounter_id == prev.id,
+        Intervention.status.in_([InterventionStatus.ASSIGNED,
+                                 InterventionStatus.IN_PROGRESS]))).all()
+    assert coord.post(url, json={"closure": "completed"}).status_code == 409
 
 
 def test_inactive_doctor_is_replaced_by_a_department_doctor(login, db):

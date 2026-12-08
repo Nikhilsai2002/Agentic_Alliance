@@ -37,8 +37,10 @@ export const REASONS: Record<string, string> = {
 
 export const ASSESSMENTS: Record<string, string> = {
   advise_home_care: "Advise home care",
-  bring_forward_appointment: "Bring forward the appointment",
-  recommend_emergency_department: "Recommend emergency department",
+  change_medicine: "Change medicine",
+  bring_forward_appointment: "Bring forward the appointment (OPD visit)",
+  readmit: "Readmit the patient",
+  recommend_emergency_department: "Go to the emergency department now",
   other: "Other (comment required)",
 };
 

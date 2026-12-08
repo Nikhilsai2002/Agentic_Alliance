@@ -139,16 +139,10 @@ const NAV: Record<Role, { home: string; accentLabel: string; groups: { title: st
       {
         title: "Care coordination",
         items: [
-          { to: "/coordinator", label: "Dashboard", icon: Home },
-          { to: "/handovers", label: "Discharge handovers", icon: ClipboardCheck },
-          { to: "/worklist", label: "Worklist", icon: BookOpen },
+          { to: "/coordinator", label: "Today", icon: Home },
+          { to: "/handovers", label: "Discharges", icon: ClipboardCheck },
+          { to: "/worklist", label: "My patients", icon: BookOpen },
           { to: "/escalations", label: "Escalations", icon: ShieldAlert },
-        ],
-      },
-      {
-        title: "Intake & Front Desk",
-        items: [
-          { to: "/front-desk", label: "Front desk desk", icon: Activity },
           { to: "/patients", label: "Patients", icon: Users },
         ],
       },
@@ -185,9 +179,9 @@ const ROUTE_TITLES: Record<string, string> = {
   "/reviews": "Review queue",
   "/patients": "Patients",
   "/escalations": "Escalations",
-  "/coordinator": "Coordinator dashboard",
-  "/handovers": "Discharge handovers",
-  "/worklist": "Worklist",
+  "/coordinator": "Today",
+  "/handovers": "Discharges",
+  "/worklist": "My patients",
   "/leadership": "Leadership overview",
   "/model": "Model performance",
   "/status": "System status",

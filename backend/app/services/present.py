@@ -1,6 +1,8 @@
 """Serialisers shared by routes. Every number comes from stored rows."""
 from __future__ import annotations
 
+import datetime as dt
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -170,6 +172,7 @@ def escalation_out(db: Session, esc: Escalation) -> dict:
         "minutes_open": round(elapsed, 1),
         "sla_breached": esc.ack_at is None and elapsed > esc.sla_ack_minutes,
         "assessment": (esc.assessment_json or {}).get("decision"),
+        "next_step": workflow.ASSESSMENT_NEXT.get((esc.assessment_json or {}).get("decision")),
         "resolution_note": esc.resolution_note, "resolved_at": iso(esc.resolved_at),
         "level": esc.level,
     }
@@ -242,6 +245,22 @@ def discharge_summary(db: Session, enc: Encounter) -> dict:
     }
 
 
+def follow_up_window(enc: Encounter) -> dict | None:
+    """Day N of the 30-day follow-up after discharge, and how the plan was closed."""
+    if enc.status != EncounterStatus.DISCHARGED or not enc.discharged_at:
+        return None
+    days = (clock.now() - enc.discharged_at).total_seconds() / 86400
+    return {
+        "day": max(int(days) + 1, 1), "length": workflow.FOLLOW_UP_DAYS,
+        "ends_at": iso(enc.discharged_at + dt.timedelta(days=workflow.FOLLOW_UP_DAYS)),
+        "can_complete": days >= workflow.FOLLOW_UP_DAYS,
+        "closed_at": iso(enc.follow_up_closed_at), "closure": enc.follow_up_closure,
+        "closure_label": {**workflow.CLOSURES, "readmitted": "Readmitted"}.get(
+            enc.follow_up_closure or ""),
+        "closure_note": enc.follow_up_closure_note,
+    }
+
+
 def readmission_link(db: Session, enc: Encounter) -> dict:
     """The stay this one readmits (`of`) and the stay that readmitted it (`as`)."""
     prev = db.get(Encounter, enc.readmission_of_id) if enc.readmission_of_id else None
@@ -255,8 +274,11 @@ def readmission_link(db: Session, enc: Encounter) -> dict:
     return {
         # Server-side window (the Time Machine may move "now"): may this stay be readmitted?
         "window": {"open": bool(c and not c.problem), "day": c.day if c else None,
-                   # closing steps still to complete before the coordinator may readmit
-                   "awaiting_patient": readmission.awaiting_patient(db, enc) if c else []},
+                   # why the coordinator may not readmit yet (doctor decision / consent)
+                   "coordinator_block": (readmission.coordinator_gate(db, enc)
+                                         if c and not c.problem else None)},
+        # The doctor's "readmit" decision and the patient's answer to it
+        "recommendation": readmission.recommendation_out(db, enc) if c else None,
         "of": None if not prev else {
             "id": prev.id, "encounter_code": prev.encounter_code,
             "discharged_at": iso(prev.discharged_at),
@@ -365,6 +387,7 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
         "handover_pending": workflow.handover_pending(db, enc),
         "activities_to_set_up": len(workflow.activities_to_set_up(db, enc))
         if enc.status == EncounterStatus.ADMITTED else 0,
+        "follow_up": follow_up_window(enc),
         "follow_ups": [follow_up_out(db, r) for r in db.scalars(
             select(FollowUpRecord).where(FollowUpRecord.encounter_id == enc.id)
             .order_by(FollowUpRecord.id.desc()))],

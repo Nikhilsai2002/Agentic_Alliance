@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import clock
@@ -546,9 +546,37 @@ def schedule_intervention(db: Session, iv: Intervention, when: dt.datetime, user
     iv.status, iv.scheduled_for, iv.updated_at = IS.IN_PROGRESS, when, clock.now()
     if comment:
         iv.coordinator_comments = comment
+    sync_checklist(db, iv, user)
     audit_chain.record(db, user, "intervention.schedule", "intervention", iv.id, {
         "encounter_id": iv.encounter_id, "scheduled_for": when.isoformat()})
     return iv
+
+
+# Care activities that answer a discharge-checklist item: recorded once, ticked in both.
+# Booking the follow-up appointment ticks "follow-up booked"; completing patient education
+# in hospital ticks "teach-back".
+CHECKLIST_FROM_ACTIVITY = {
+    "appointment_confirmation": ("follow_up_booked", {IS.IN_PROGRESS, IS.COMPLETED}),
+    "patient_education": ("teach_back", {IS.COMPLETED}),
+}
+
+
+def sync_checklist(db: Session, iv: Intervention, user: User) -> None:
+    link = CHECKLIST_FROM_ACTIVITY.get(iv.intervention_type)
+    if not link or iv.status not in link[1]:
+        return
+    enc = db.get(Encounter, iv.encounter_id)
+    if enc.status != EncounterStatus.ADMITTED or not handover_pending(db, enc):
+        return
+    item = next((r for r in ensure_readiness_items(db, enc) if r.item_key == link[0]), None)
+    if not item or item.status in (ItemStatus.DONE, ItemStatus.NA):
+        return
+    item.status, item.done_by, item.done_at = ItemStatus.DONE, user.id, clock.now()
+    when = (f" ({iv.scheduled_for:%d %b %Y %H:%M})"
+            if iv.scheduled_for and iv.status == IS.IN_PROGRESS else "")
+    item.note = f"From care activity: {iv.description}{when}"
+    audit_chain.record(db, user, "readiness_item.update", "encounter", enc.id,
+                       {"item": link[0], "status": "DONE", "from_activity": iv.id})
 
 
 # ------------------------------------------------------------------ coordinator actions
@@ -570,6 +598,7 @@ def change_intervention_status(db: Session, iv: Intervention, new: IS, user: Use
     if before == IS.APPROVED.value and not iv.assigned_coordinator_id and \
             user.role == Role.COORDINATOR:
         iv.assigned_coordinator_id = user.id  # set up during the discharge handover
+    sync_checklist(db, iv, user)
     audit_chain.record(db, user, "intervention.status", "intervention", iv.id, {
         "encounter_id": iv.encounter_id, "before": before, "after": new.value,
         "comment": comment})
@@ -631,10 +660,41 @@ def record_follow_up(db: Session, enc: Encounter, user: User, data: dict) -> Fol
         change_intervention_status(db, iv, IS.COMPLETED, user, data.get("comments"))
     elif iv and iv.status == IS.ASSIGNED:
         change_intervention_status(db, iv, IS.IN_PROGRESS, user, None)
+    if iv and not rec.contact_successful and not rec.escalation_id \
+            and iv.status in ACTIVE_STATUSES:
+        _retry_or_escalate(db, enc, iv, rec, user)
     audit_chain.record(db, user, "followup.record", "follow_up", rec.id, {
         "encounter_id": enc.id, "attempt": rec.attempt_number,
         "contact_successful": rec.contact_successful, "escalated": bool(rec.escalation_id)})
     return rec
+
+
+MAX_CALL_ATTEMPTS = 3
+
+
+def _retry_or_escalate(db: Session, enc: Encounter, iv: Intervention, rec: FollowUpRecord,
+                       user: User) -> None:
+    """The patient did not answer: book the next try (the time the coordinator chose, else
+    tomorrow at the same hour). After MAX_CALL_ATTEMPTS unanswered calls for one activity,
+    escalate to the doctor instead: a patient who cannot be reached is a risk."""
+    missed = db.scalar(select(func.count(FollowUpRecord.id)).where(
+        FollowUpRecord.intervention_id == iv.id,
+        FollowUpRecord.contact_successful.is_(False))) or 0
+    if missed >= MAX_CALL_ATTEMPTS:
+        esc = raise_escalation(
+            db, enc, user, f"Patient not reachable: {missed} unanswered calls for "
+                           f"\"{iv.description}\"", TriageColour.AMBER, "coordinator",
+            f"followup:{rec.id}")
+        rec.escalation_id = esc.id
+        rec.next_action = f"Escalated to the doctor after {missed} unanswered calls"
+        iv.status, iv.updated_at = IS.ESCALATED, clock.now()
+        return
+    retry = rec.next_follow_up_at or clock.now() + dt.timedelta(days=1)
+    iv.status, iv.scheduled_for, iv.due_at = IS.IN_PROGRESS, retry, retry
+    iv.updated_at = clock.now()
+    rec.next_follow_up_at = retry
+    rec.next_action = rec.next_action or (
+        f"Call again (attempt {missed + 1} of {MAX_CALL_ATTEMPTS})")
 
 
 ESCALATION_DISPLAY = {
@@ -642,8 +702,17 @@ ESCALATION_DISPLAY = {
     EscalationStatus.ASSESSED: "Under review", EscalationStatus.RESOLVED: "Resolved",
     EscalationStatus.TIMED_OUT: "Open",
 }
-ASSESSMENT_CHOICES = {"advise_home_care", "bring_forward_appointment",
-                      "recommend_emergency_department", "other"}
+ASSESSMENT_CHOICES = {"advise_home_care", "change_medicine", "bring_forward_appointment",
+                      "readmit", "recommend_emergency_department", "other"}
+# What the coordinator does next for each doctor decision
+ASSESSMENT_NEXT = {
+    "advise_home_care": "Call the patient with the doctor's home-care advice",
+    "change_medicine": "Tell the patient about the medicine change and check they understand",
+    "bring_forward_appointment": "Re-book the follow-up appointment sooner",
+    "readmit": "Call the patient, record their agreement, then readmit",
+    "recommend_emergency_department": "Tell the patient to go to the emergency department now",
+    "other": "Follow the doctor's note",
+}
 
 
 def acknowledge_escalation(db: Session, esc: Escalation, user: User) -> Escalation:
@@ -675,7 +744,104 @@ def resolve_escalation(db: Session, esc: Escalation, user: User, assessment: str
         iv.updated_at = clock.now()
     audit_chain.record(db, user, "escalation.resolve", "escalation", esc.id,
                        {"assessment": assessment, "note": note})
+    _notify_coordinator_of_decision(db, esc, assessment)
     return esc
+
+
+def _notify_coordinator_of_decision(db: Session, esc: Escalation, assessment: str) -> None:
+    enc = db.get(Encounter, esc.encounter_id)
+    coord_id = enc.assigned_coordinator_id or db.scalar(
+        select(Intervention.assigned_coordinator_id).where(
+            Intervention.encounter_id == enc.id,
+            Intervention.assigned_coordinator_id.is_not(None)).limit(1))
+    title = (f"Doctor's decision for {enc.patient.full_name}: "
+             f"{assessment.replace('_', ' ')}. {ASSESSMENT_NEXT[assessment]}")[:200]
+    if coord_id:
+        db.add(Notification(user_id=coord_id, kind="escalation_decision",
+                            ref=f"encounter:{enc.id}", title=title))
+    else:
+        db.add(Notification(role=Role.COORDINATOR.value, department_id=enc.department_id,
+                            kind="escalation_decision", ref=f"encounter:{enc.id}", title=title))
+
+
+def readmit_recommendation(db: Session, enc: Encounter) -> Escalation | None:
+    """The doctor's latest "readmit" decision on this stay's escalations."""
+    for esc in db.scalars(select(Escalation).where(Escalation.encounter_id == enc.id)
+                          .order_by(Escalation.id.desc())):
+        if (esc.assessment_json or {}).get("decision") == "readmit":
+            return esc
+    return None
+
+
+def record_readmit_consent(db: Session, enc: Encounter, user: User, agreed: bool,
+                           note: str | None) -> Escalation:
+    """Coordinator: the patient's answer to the doctor's readmission recommendation."""
+    if enc.status != EncounterStatus.DISCHARGED:
+        raise bad_request("not_discharged", "Only a discharged patient can be readmitted", 409)
+    esc = readmit_recommendation(db, enc)
+    if not esc:
+        raise bad_request("no_recommendation",
+                          "The doctor has not recommended readmission for this patient", 409)
+    note = (note or "").strip() or None
+    if not agreed and not note:
+        raise bad_request("comment_required", "Note why the patient does not want to come in")
+    esc.assessment_json = {**(esc.assessment_json or {}), "consent": {
+        "agreed": agreed, "at": clock.now().isoformat(), "by": user.id, "note": note}}
+    audit_chain.record(db, user, "readmission.consent", "encounter", enc.id,
+                       {"escalation_id": esc.id, "agreed": agreed, "note": note})
+    if not agreed:
+        doctor = (esc.assessment_json or {}).get("by") or enc.attending_clinician_id
+        if doctor:
+            db.add(Notification(user_id=doctor, kind="readmission_declined",
+                                ref=f"encounter:{enc.id}",
+                                title=f"{enc.patient.full_name} declined readmission: "
+                                      f"{note}"[:200]))
+    return esc
+
+
+CLOSURES = {"completed": "Follow-up completed", "lost_to_follow_up": "Lost to follow-up"}
+FOLLOW_UP_DAYS = 30
+
+
+def close_follow_up(db: Session, enc: Encounter, user: User, closure: str,
+                    note: str | None) -> Encounter:
+    """Coordinator closes the 30-day plan: "completed" once day 30 has passed (the 30-day
+    outcome becomes NOT_READMITTED), "lost_to_follow_up" at any time with a note. Open
+    activities are closed with the same note. A readmission closes the plan by itself."""
+    if enc.status != EncounterStatus.DISCHARGED:
+        raise bad_request("not_discharged", "Only a discharged patient's plan can be closed", 409)
+    if enc.follow_up_closed_at:
+        raise bad_request("already_closed", "This follow-up plan is already closed", 409)
+    if db.scalar(select(Encounter.id).where(Encounter.readmission_of_id == enc.id)):
+        raise bad_request("readmitted", "The patient was readmitted; the plan closed then", 409)
+    if closure not in CLOSURES:
+        raise bad_request("bad_closure", "Close as 'completed' or 'lost_to_follow_up'", 422)
+    note = (note or "").strip() or None
+    days = (clock.now() - enc.discharged_at).total_seconds() / 86400 if enc.discharged_at else 0
+    if closure == "completed" and days < FOLLOW_UP_DAYS:
+        raise bad_request("too_early", f"The follow-up runs until day {FOLLOW_UP_DAYS}: "
+                                       f"this is day {int(days) + 1}", 409)
+    if closure == "lost_to_follow_up" and not note:
+        raise bad_request("comment_required", "Note the attempts made to reach the patient")
+    if db.scalar(select(Escalation.id).where(Escalation.encounter_id == enc.id,
+                                             Escalation.status != EscalationStatus.RESOLVED)):
+        raise bad_request("open_escalation",
+                          "Wait for the doctor to answer the open escalation first", 409)
+    now = clock.now()
+    text = CLOSURES[closure] + (f": {note}" if note else "")
+    for iv in db.scalars(select(Intervention).where(
+            Intervention.encounter_id == enc.id,
+            Intervention.status.in_(ACTIVE_STATUSES | {IS.ESCALATED}))):
+        iv.status, iv.updated_at = IS.CANCELLED, now
+        iv.coordinator_comments = (f"{iv.coordinator_comments}\n" if iv.coordinator_comments
+                                   else "") + text
+    enc.follow_up_closed_at, enc.follow_up_closed_by = now, user.id
+    enc.follow_up_closure, enc.follow_up_closure_note = closure, note
+    if closure == "completed":
+        record_outcome(db, enc, OutcomeStatus.NOT_READMITTED_30D, user)
+    audit_chain.record(db, user, "followup.close", "encounter", enc.id,
+                       {"closure": closure, "note": note})
+    return enc
 
 
 def record_outcome(db: Session, enc: Encounter, status: OutcomeStatus, user: User) -> Outcome:

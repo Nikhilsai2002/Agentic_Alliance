@@ -85,6 +85,7 @@ const STATUS_TONE: Record<string, "ok" | "info" | "warn" | "alert" | "neutral"> 
   REJECTED: "neutral",
   CANCELLED: "neutral",
   DISCHARGED: "neutral",
+  CLOSED: "neutral",
   NA: "neutral",
 };
 

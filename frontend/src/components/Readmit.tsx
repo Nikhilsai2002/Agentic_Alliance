@@ -113,7 +113,9 @@ export function SuccessTick({ title, detail }: { title: string; detail?: string 
 }
 
 /** "Readmit" button for a discharged stay within 30 days that is not yet readmitted
- *  (the server decides, since the demo Time Machine can move "now"). */
+ *  (the server decides, since the demo Time Machine can move "now"). The coordinator readmits
+ *  only after the doctor recommends it and the patient agrees; the doctor and the front desk
+ *  (emergency arrival) are not held. */
 export function ReadmitButton({ e, link, after, small = true }: {
   e: { id: number; patient: { full_name: string } };
   link?: ReadmissionLink; after?: string; small?: boolean;
@@ -121,19 +123,85 @@ export function ReadmitButton({ e, link, after, small = true }: {
   const [open, setOpen] = useState(false);
   const { user } = useAuth();
   if (!link?.window.open) return null;
-  // The coordinator readmits only after the plan's last two steps (patient education, then
-  // appointment confirmation) are completed, i.e. once the patient has agreed.
-  const waiting = user?.role === "coordinator" ? link.window.awaiting_patient ?? [] : [];
-  const locked = waiting.length > 0;
+  const block = user?.role === "coordinator" ? link.window.coordinator_block ?? null : null;
   return (
     <>
-      <button className={`btn danger ${small ? "small" : ""}`} onClick={() => setOpen(true)} disabled={locked}
-              title={locked ? `Complete first: ${waiting.join(", then ")}` : `Day ${link.window.day} after discharge`}>
+      <button className={`btn danger ${small ? "small" : ""}`} onClick={() => setOpen(true)} disabled={!!block}
+              title={block ?? `Day ${link.window.day} after discharge`}>
         Readmit patient
       </button>
-      {locked && <span className="muted" style={{ fontSize: "0.78rem" }}>Readmit after: {waiting.join(" → ")}</span>}
       {open && <ReadmitDialog encounterId={e.id} patientName={e.patient.full_name} open onClose={() => setOpen(false)} after={after} />}
     </>
+  );
+}
+
+/** Coordinator: the doctor recommended readmission; call the patient and record their
+ *  answer. Agreement unlocks "Readmit patient". */
+export function ReadmitDecision({ e, link, onChange }: {
+  e: { id: number; patient: { full_name: string } };
+  link?: ReadmissionLink; onChange: () => void;
+}) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [declining, setDeclining] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const rec = link?.recommendation;
+  if (!rec || !link?.window.open) return null;
+  const consent = rec.consent;
+  const canAct = user?.role === "coordinator";
+
+  async function answer(agreed: boolean) {
+    setBusy(true);
+    try {
+      await post(`/api/encounters/${e.id}/readmit-consent`, { agreed, note: agreed ? null : note.trim() });
+      toast("ok", agreed ? "Agreement recorded: you can readmit the patient now." : "Recorded; the doctor is told the patient declined.");
+      setDeclining(false);
+      setNote("");
+      onChange();
+    } catch (err) {
+      toast("error", errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`notice ${consent?.agreed ? "" : "alert"}`} role="status" data-tour="co-readmit-decision">
+      <div><strong>{rec.by ?? "The doctor"} recommends readmission</strong>{rec.at ? ` · ${date(rec.at)}` : ""}</div>
+      {rec.concern && <div className="muted">Reported: {rec.concern}</div>}
+      {rec.note && <div>Doctor's note: {rec.note}</div>}
+      <ol className="steps-inline" style={{ margin: "8px 0", paddingLeft: 18 }}>
+        <li>Call {e.patient.full_name} and explain the doctor's advice.</li>
+        <li>Record whether they agree to come in.</li>
+        <li>Readmit: the doctor, coordinator and bed are assigned automatically.</li>
+      </ol>
+      {consent ? (
+        <div>
+          {consent.agreed
+            ? <><strong>Patient agreed</strong>{consent.at ? ` · ${date(consent.at)}` : ""}{consent.by ? ` · recorded by ${consent.by}` : ""}</>
+            : <><strong>Patient declined</strong>{consent.note ? `: ${consent.note}` : ""}. The doctor has been told.</>}
+        </div>
+      ) : null}
+      {canAct && (
+        <div className="row" style={{ marginTop: 8, gap: 8, flexWrap: "wrap" }}>
+          {!consent?.agreed && <button className="btn primary small" disabled={busy} onClick={() => answer(true)}>Patient agrees to come in</button>}
+          {!consent && !declining && <button className="btn small" disabled={busy} onClick={() => setDeclining(true)}>Patient declines</button>}
+          {consent?.agreed && <ReadmitButton e={e} link={link} />}
+        </div>
+      )}
+      {declining && (
+        <div style={{ marginTop: 8 }}>
+          <Field label="Why does the patient not want to come in?">
+            <textarea rows={2} value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="e.g. Wants to wait until the son is back tomorrow" />
+          </Field>
+          <div className="row" style={{ gap: 8 }}>
+            <button className="btn small" onClick={() => setDeclining(false)}>Cancel</button>
+            <button className="btn danger small" disabled={busy || !note.trim()} onClick={() => answer(false)}>Record refusal</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

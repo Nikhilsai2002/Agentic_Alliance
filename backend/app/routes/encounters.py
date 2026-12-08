@@ -230,6 +230,36 @@ def readmit(encounter_id: int, body: ReadmitIn, db: Session = Depends(get_db),
     return present.encounter_summary(db, enc)
 
 
+class ConsentIn(BaseModel):
+    agreed: bool
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/api/encounters/{encounter_id}/readmit-consent")
+def readmit_consent(encounter_id: int, body: ConsentIn, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(Role.COORDINATOR))):
+    """The patient's answer to the doctor's readmission recommendation (coordinator call)."""
+    enc = get_encounter(db, encounter_id, user)
+    workflow.record_readmit_consent(db, enc, user, body.agreed, body.note)
+    db.commit()
+    return present.readmission_link(db, enc)
+
+
+class CloseFollowUpIn(BaseModel):
+    closure: str
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/api/encounters/{encounter_id}/close-follow-up")
+def close_follow_up(encounter_id: int, body: CloseFollowUpIn, db: Session = Depends(get_db),
+                    user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN))):
+    """Day 30: close the follow-up plan (completed), or earlier as lost to follow-up."""
+    enc = get_encounter(db, encounter_id, user)
+    workflow.close_follow_up(db, enc, user, body.closure, body.note)
+    db.commit()
+    return present.follow_up_window(enc)
+
+
 @router.get("/api/outcomes/{encounter_id}")
 def get_outcome(encounter_id: int, db: Session = Depends(get_db),
                 user: User = Depends(require_role(*STAFF))):

@@ -70,7 +70,10 @@ def worklist_rows(db: Session, user: User) -> list[dict]:
                                                 if iv.assigned_coordinator_id}),
             "readmitted_as": ({"id": again.id, "encounter_code": again.encounter_code}
                               if again else None),
-            "task_status": ("READMITTED" if again else "ESCALATED" if open_esc
+            "follow_up_day": (int((now - enc.discharged_at).total_seconds() // 86400) + 1
+                              if enc.discharged_at else None),
+            "task_status": ("READMITTED" if again else "CLOSED" if enc.follow_up_closed_at
+                            else "ESCALATED" if open_esc
                             else "OVERDUE" if overdue else "PENDING" if active else "COMPLETED"),
         })
     return rows
@@ -110,7 +113,7 @@ def worklist(band: str | None = None, department_id: int | None = None,
     # Escalated / overdue rows are highlighted in the UI rather than reordered.
     # Prioritised: open work first (escalated, overdue, pending), highest risk first within
     # it; finished or readmitted plans go to the bottom.
-    rows.sort(key=lambda r: (r["task_status"] in ("COMPLETED", "READMITTED"),
+    rows.sort(key=lambda r: (r["task_status"] in ("COMPLETED", "READMITTED", "CLOSED"),
                              -(r["risk"]["probability"] if r["risk"] else 0),
                              r["next_due"] or "9999"))
     return {"items": rows, "total": len(rows)}
@@ -207,6 +210,76 @@ class FollowUpIn(BaseModel):
     escalate: bool = False
     concern: str | None = None
     severity: TriageColour = TriageColour.AMBER
+
+
+@router.get("/api/coordination/today")
+def today(mine: bool = False, db: Session = Depends(get_db),
+          user: User = Depends(require_role(Role.COORDINATOR, Role.ADMIN))):
+    """The coordinator's day, one queue in action order:
+    overdue -> due today -> doctor recommends readmission -> waiting on the doctor ->
+    ready to close (day 30 passed) -> upcoming (next 7 days)."""
+    now = clock.now()
+    end_of_day = now.replace(hour=23, minute=59, second=59, microsecond=0)
+    week = now + dt.timedelta(days=7)
+    q = scoping.scope_encounters(select(Encounter).where(
+        Encounter.status == EncounterStatus.DISCHARGED,
+        Encounter.follow_up_closed_at.is_(None)), user)
+    groups: dict[str, list] = {k: [] for k in (
+        "overdue", "due_today", "readmit", "waiting_on_doctor", "ready_to_close", "upcoming")}
+    patients = 0
+    for enc in db.scalars(q):
+        if readmission.readmitted_as(db, enc):
+            continue
+        ivs = list(db.scalars(select(Intervention).where(Intervention.encounter_id == enc.id)))
+        if mine and user.id not in {enc.assigned_coordinator_id,
+                                    *(iv.assigned_coordinator_id for iv in ivs)}:
+            continue
+        patients += 1
+        days = (now - enc.discharged_at).total_seconds() / 86400 if enc.discharged_at else 0
+        base = {
+            "encounter_id": enc.id, "encounter_code": enc.encounter_code,
+            "patient": {"full_name": enc.patient.full_name, "mrn": enc.patient.mrn},
+            "department": enc.department.name,
+            "risk": present.risk_brief(workflow.latest_prediction(db, enc.id)),
+            "day": max(int(days) + 1, 1),
+        }
+        for iv in ivs:
+            if iv.status not in workflow.ACTIVE_STATUSES or not iv.due_at:
+                continue
+            row = {**base, "activity_id": iv.id, "activity": iv.description,
+                   "activity_type": iv.intervention_type, "due_at": present.iso(iv.due_at),
+                   "hours_to_due": round((iv.due_at - now).total_seconds() / 3600, 1)}
+            if iv.due_at < now:
+                groups["overdue"].append(row)
+            elif iv.due_at <= end_of_day:
+                groups["due_today"].append(row)
+            elif iv.due_at <= week:
+                groups["upcoming"].append(row)
+        open_esc = db.scalar(select(Escalation).where(
+            Escalation.encounter_id == enc.id, Escalation.status != EscalationStatus.RESOLVED)
+            .order_by(Escalation.id.desc()).limit(1))
+        if open_esc:
+            groups["waiting_on_doctor"].append({
+                **base, "escalation_id": open_esc.id, "severity": open_esc.severity.value,
+                "concern": open_esc.reported_concern, "opened_at": present.iso(open_esc.opened_at),
+                "status": workflow.ESCALATION_DISPLAY[open_esc.status]})
+        rec = readmission.recommendation_out(db, enc)
+        if rec and days <= readmission.WINDOW_DAYS and not (
+                rec["consent"] and not rec["consent"]["agreed"]):
+            groups["readmit"].append({**base, "recommendation": rec})
+        if days >= workflow.FOLLOW_UP_DAYS and not open_esc:
+            groups["ready_to_close"].append(base)
+
+    def by_risk(r):
+        return -(r["risk"]["probability"] if r["risk"] else 0)
+    for key in ("overdue", "due_today", "upcoming"):
+        groups[key].sort(key=lambda r: (r["due_at"], by_risk(r)))
+    groups["waiting_on_doctor"].sort(key=lambda r: ({"RED": 0, "AMBER": 1}.get(r["severity"], 2),
+                                                    r["opened_at"]))
+    groups["readmit"].sort(key=by_risk)
+    groups["ready_to_close"].sort(key=lambda r: -r["day"])
+    return {"generated_at": present.iso(now), "patients": patients,
+            "counts": {k: len(v) for k, v in groups.items()}, **groups}
 
 
 def _aware(d: dt.datetime | None) -> dt.datetime | None:
