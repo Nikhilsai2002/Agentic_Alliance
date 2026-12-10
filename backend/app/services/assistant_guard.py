@@ -212,7 +212,8 @@ def check_output(text: str, refs: Refs, payload) -> tuple[str | None, list[str]]
         return None, ["blocked_unknown_patient_token"]
     allowed = _numbers_in(payload) | ALWAYS_OK_NUMBERS
     ungrounded = [n for n in _NUM_RE.findall(TOKEN_RE.sub("", text))
-                  if n.replace(",", "") not in allowed]
+                  if n.replace(",", "") not in allowed
+                  and (n.replace(",", "").lstrip("0") or "0") not in allowed]  # 06 == 6
     if ungrounded:
         return None, ["blocked_ungrounded_numbers"]
     masked, pii = mask_pii(text)

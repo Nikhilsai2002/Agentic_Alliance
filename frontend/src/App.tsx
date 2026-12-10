@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
@@ -37,7 +38,7 @@ import type { Health } from "./api";
 import { api, post, useApi } from "./api";
 import { AuthProvider, ROLE_LABEL, useAuth, type Role } from "./auth";
 import { ServerGate } from "./components/ServerGate";
-import { ChatWidget } from "./components/ChatWidget";
+import { ChatWidget, openAssistant } from "./components/ChatWidget";
 import { Avatar, DashboardSkeleton, SyntheticBadge, ThemeToggle, ToastProvider } from "./components/ds";
 import { ThemeProvider, useTheme } from "./theme";
 import { LoginPage } from "./pages/Login";
@@ -521,11 +522,36 @@ function ScrollManager() {
   return null;
 }
 
+/** Label shown to the right of a sidebar icon while the sidebar is minimized. */
+function RailTip({ label, show, children }: { label: string; show: boolean; children: React.ReactElement }) {
+  if (!show) return children;
+  return (
+    <RadixTooltip.Root>
+      <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
+      <RadixTooltip.Portal>
+        <RadixTooltip.Content
+          side="right"
+          sideOffset={10}
+          className="z-[90] rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-semibold shadow-glass"
+        >
+          {label}
+          <RadixTooltip.Arrow className="fill-slate-900" />
+        </RadixTooltip.Content>
+      </RadixTooltip.Portal>
+    </RadixTooltip.Root>
+  );
+}
+
+const SIDEBAR_KEY = "cg-sidebar-open";
+
 function Shell({ health }: { health: Health }) {
   const { user, loading, logout, setTourCompleted } = useAuth();
   const { reducedMotion } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== "0");
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_KEY, sidebarOpen ? "1" : "0");
+  }, [sidebarOpen]);
   const [tourOpen, setTourOpen] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
@@ -549,6 +575,8 @@ function Shell({ health }: { health: Health }) {
 
   if (loading) return null;
   const roleNav = user ? NAV[user.role] : null;
+  // Icon rail on desktop when minimized; the mobile drawer always shows full labels
+  const collapsed = !sidebarOpen && !menuOpen;
 
   if (!user) {
     if (loc.pathname !== "/login") {
@@ -606,86 +634,144 @@ function Shell({ health }: { health: Health }) {
           />
         )}
 
+        {/* Expanded: full sidebar. Minimized (desktop): icon rail with hover labels.
+            On small screens it opens as a full-width drawer from the menu button. */}
+        <RadixTooltip.Provider delayDuration={120}>
         <aside
           aria-label="Main navigation"
-          aria-hidden={!sidebarOpen && !menuOpen ? undefined : false}
-          className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 lg:z-20 h-screen lg:h-[100dvh] flex flex-col bg-[var(--sidebar-bg)] text-slate-200 border-r border-slate-800/40 transition-all duration-200 shrink-0 ${
-            menuOpen ? "translate-x-0 w-[240px]" : "-translate-x-full lg:translate-x-0"
-          } ${sidebarOpen ? "lg:w-[240px]" : "lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none"}`}
+          className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 lg:z-20 h-[100dvh] flex flex-col bg-[var(--sidebar-bg)] text-slate-200 border-r border-slate-800/40 transition-[width,transform] duration-200 shrink-0 ${
+            menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+          } ${collapsed ? "w-[76px]" : "w-[248px]"}`}
         >
-          {/* Sidebar Brand Header with Close / Hide control */}
-          <div className="h-14 flex items-center justify-between gap-2 px-4 border-b border-white/10 shrink-0">
-            <NavLink to="/" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-2.5 no-underline min-w-0">
-              <span className="w-8 h-8 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm shrink-0">
-                <HeartPulse className="w-4 h-4" aria-hidden="true" />
-              </span>
-              <span className="font-extrabold text-base tracking-tight text-white truncate">
-                CareGuard<span className="text-[#34D399]">+</span>
-              </span>
-            </NavLink>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setSidebarOpen(false);
-              }}
-              aria-label="Close sidebar"
-              title="Close sidebar"
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white shrink-0"
-            >
-              <X className="w-4 h-4 lg:hidden" aria-hidden="true" />
-              <PanelLeftClose className="w-4 h-4 hidden lg:block" aria-hidden="true" />
-            </button>
+          {/* Brand */}
+          <div className={`h-16 flex items-center shrink-0 ${collapsed ? "justify-center px-2" : "justify-between gap-2 px-4"}`}>
+            <RailTip label="CareGuard home" show={collapsed}>
+              <NavLink to="/" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-2.5 no-underline min-w-0">
+                <span className="w-10 h-10 rounded-full bg-[#0B9B6C] flex items-center justify-center text-white shadow-[0_6px_16px_rgba(11,155,108,0.45)] shrink-0">
+                  <HeartPulse className="w-5 h-5" aria-hidden="true" />
+                </span>
+                {!collapsed && (
+                  <span className="font-extrabold text-lg tracking-tight text-white truncate">CareGuard</span>
+                )}
+              </NavLink>
+            </RailTip>
+            {menuOpen && (
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Close menu"
+                title="Close menu"
+                className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
-            {roleNav!.groups.map((g) => (
-              <div key={g.title} className="space-y-0.5">
-                <div className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {g.title}
-                </div>
+          {/* Ask CareBot */}
+          <div className={`shrink-0 pb-3 ${collapsed ? "px-4" : "px-3"}`}>
+            <RailTip label="Ask CareBot…" show={collapsed}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openAssistant();
+                }}
+                aria-label="Ask CareBot, the AI assistant"
+                className="ai-glow group block w-full rounded-full"
+              >
+                <span
+                  className={`relative flex items-center rounded-full bg-[var(--sidebar-bg)] text-slate-300 group-hover:text-white transition-colors ${
+                    collapsed ? "h-11 justify-center" : "gap-2.5 px-4 py-2.5 text-left text-sm"
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4 shrink-0 ai-sparkle" aria-hidden="true" />
+                  {!collapsed && (
+                    <>
+                      <span className="flex-1 truncate">Ask CareBot…</span>
+                      <Search className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" aria-hidden="true" />
+                    </>
+                  )}
+                </span>
+              </button>
+            </RailTip>
+          </div>
+
+          {/* Navigation */}
+          <nav className={`flex-1 overflow-y-auto overflow-x-hidden py-1 ${collapsed ? "px-4 space-y-2" : "px-3 space-y-4"}`}>
+            {roleNav!.groups.map((g, gi) => (
+              <div key={g.title} className="space-y-1">
+                {collapsed ? (
+                  gi > 0 && <div className="h-px bg-white/10 mx-1 mb-2" aria-hidden="true" />
+                ) : (
+                  <div className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">{g.title}</div>
+                )}
                 {g.items.map((item) => {
                   const Icon = item.icon;
                   return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end
-                      onClick={() => setMenuOpen(false)}
-                      className={({ isActive }) =>
-                        `flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-[13px] font-semibold no-underline transition-all ${
-                          isActive
-                            ? "bg-[#0B9B6C] text-white shadow-sm"
-                            : "text-slate-300 hover:bg-white/10 hover:text-white"
-                        }`
-                      }
-                    >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
-                    </NavLink>
+                    <RailTip key={item.to} label={item.label} show={collapsed}>
+                      <NavLink
+                        to={item.to}
+                        end
+                        aria-label={collapsed ? item.label : undefined}
+                        onClick={() => setMenuOpen(false)}
+                        className={({ isActive }) =>
+                          `flex items-center rounded-xl font-semibold no-underline transition-all ${
+                            collapsed ? "h-11 justify-center" : "gap-3 px-3 py-2 text-sm"
+                          } ${
+                            isActive
+                              ? "bg-[#0B9B6C] text-white shadow-sm"
+                              : "text-slate-300 hover:bg-white/10 hover:text-white"
+                          }`
+                        }
+                      >
+                        <Icon className={`shrink-0 ${collapsed ? "w-5 h-5" : "w-[18px] h-[18px]"}`} aria-hidden="true" />
+                        {!collapsed && <span className="truncate">{item.label}</span>}
+                      </NavLink>
+                    </RailTip>
                   );
                 })}
               </div>
             ))}
-          </div>
+          </nav>
 
-          <div className="px-3 py-2.5 border-t border-white/10 space-y-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setTourOpen(true);
-              }}
-              className="w-full py-1.5 px-3 rounded-xl bg-[#DDF4EA] text-[#077D57] hover:bg-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5"
-            >
-              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Guided Tour</span>
-            </button>
-            <div className="text-center text-[11px] font-semibold text-slate-400 truncate">
-              {roleNav!.accentLabel}
-            </div>
+          {/* Footer: guided tour + logout */}
+          <div className={`py-3 border-t border-white/10 space-y-2 shrink-0 ${collapsed ? "px-4" : "px-3"}`}>
+            <RailTip label="Guided tour" show={collapsed}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setTourOpen(true);
+                }}
+                aria-label="Guided tour"
+                className={`w-full rounded-xl text-slate-300 hover:bg-white/10 hover:text-white text-xs font-semibold transition-colors inline-flex items-center ${
+                  collapsed ? "h-10 justify-center" : "gap-2 px-3 py-2"
+                }`}
+              >
+                <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {!collapsed && <span>Guided tour</span>}
+              </button>
+            </RailTip>
+            <RailTip label="Logout" show={collapsed}>
+              <button
+                type="button"
+                onClick={signOut}
+                aria-label="Logout"
+                className={`w-full rounded-xl bg-[#DDF4EA] text-[#077D57] hover:bg-white font-bold transition-colors inline-flex items-center justify-center ${
+                  collapsed ? "h-11" : "gap-2 py-2.5 text-sm"
+                }`}
+              >
+                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {!collapsed && <span>Logout</span>}
+              </button>
+            </RailTip>
+            {!collapsed && (
+              <div className="text-center text-[11px] font-semibold text-slate-400 truncate">{roleNav!.accentLabel}</div>
+            )}
           </div>
         </aside>
+        </RadixTooltip.Provider>
 
         <div className="flex-1 flex flex-col min-w-0">
           {/* Topbar */}
@@ -704,28 +790,25 @@ function Shell({ health }: { health: Health }) {
               type="button"
               className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 shrink-0 text-xs font-semibold"
               aria-expanded={sidebarOpen}
-              aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-              title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              aria-label={sidebarOpen ? "Minimize sidebar" : "Expand sidebar"}
+              title={sidebarOpen ? "Minimize sidebar" : "Expand sidebar"}
               onClick={() => setSidebarOpen((o) => !o)}
             >
               {sidebarOpen ? (
                 <PanelLeftClose className="w-4 h-4 text-ink-2" aria-hidden="true" />
               ) : (
-                <>
-                  <PanelLeftOpen className="w-4 h-4 text-[#0B9B6C]" aria-hidden="true" />
-                  <span>Menu</span>
-                </>
+                <PanelLeftOpen className="w-4 h-4 text-[#0B9B6C]" aria-hidden="true" />
               )}
             </button>
 
             <NavLink
               to="/"
-              className={`items-center gap-2 no-underline shrink-0 ${sidebarOpen ? "inline-flex lg:hidden" : "inline-flex"}`}
+              className="inline-flex lg:hidden items-center gap-2 no-underline shrink-0"
             >
               <span className="w-8 h-8 rounded-xl bg-[#0B9B6C] flex items-center justify-center text-white shadow-sm">
                 <HeartPulse className="w-4 h-4" aria-hidden="true" />
               </span>
-              <span className="font-extrabold text-sm tracking-tight text-ink">CareGuard+</span>
+              <span className="font-extrabold text-sm tracking-tight text-ink">CareGuard</span>
             </NavLink>
 
             <GlobalSearch role={user.role} />
@@ -861,7 +944,7 @@ function Shell({ health }: { health: Health }) {
 
       <ScrollManager />
       {(user.role === "front_desk" || user.role === "clinician") && <Icd9Finder />}
-      {/* Floating assistant: outside <Routes>, so it persists across every screen */}
+      {/* CareBot: outside <Routes>, so it keeps its conversation across every screen */}
       <ChatWidget key={user.id} user={user} />
       {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
     </div>

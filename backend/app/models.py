@@ -193,6 +193,7 @@ class Patient(Base):
     sex: Mapped[str | None] = mapped_column(String(20))
     age_band: Mapped[str | None] = mapped_column(String(20))
     phone_e164: Mapped[str | None] = mapped_column(String(20))
+    email: Mapped[str | None] = mapped_column(String(200))  # patient outreach (Outreach agent)
     preferred_language: Mapped[str] = mapped_column(String(8), default="en")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
     # Aadhaar is never stored: a keyed one-way fingerprint for matching + last 4 to display

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
-import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, Sparkles, UserCheck } from "lucide-react";
+import { ArrowRight, BarChart3, Eye, EyeOff, Loader2, Lock, Mail, Sparkles } from "lucide-react";
 import { ApiError } from "../api";
 import { useAuth } from "../auth";
 import { SyntheticBadge, ThemeToggle } from "../components/ds";
@@ -12,10 +12,10 @@ const PRIMARY_DEMO_ACCOUNTS = [
   { label: "Admin", username: "admin", dot: "bg-[#243442]" },
   { label: "Front Desk", username: "frontdesk", dot: "bg-[#0B9B6C]" },
   { label: "Doctor", username: "drrao", dot: "bg-emerald-500" },
-  { label: "Leadership", username: "leader", dot: "bg-teal-500" },
+  { label: "Care coordinator", username: "coordanita", dot: "bg-teal-500" },
 ] as const;
 
-const COORDINATOR_DEMO = { label: "Care coordinator", username: "coordanita", dot: "bg-[#0B9B6C]" };
+const LEADERSHIP_DEMO = { label: "Leadership", username: "leader", dot: "bg-[#0B9B6C]" };
 
 // TEMPORARY (demo only): role buttons fill the shared demo password.
 const DEMO_PASSWORD = "CareGuard-Demo-2026";
@@ -221,15 +221,15 @@ export function LoginPage({ demoMode }: { demoMode: boolean }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => fillDemo(COORDINATOR_DEMO.username)}
+                  onClick={() => fillDemo(LEADERSHIP_DEMO.username)}
                   className={`w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
-                    identifier === COORDINATOR_DEMO.username
+                    identifier === LEADERSHIP_DEMO.username
                       ? "border-[#0B9B6C] bg-[#E6F7F0] dark:bg-emerald-950/60 text-ink ring-2 ring-[#0B9B6C]/25"
                       : "border-[color:var(--line)] bg-surface-2/60 text-ink-2 hover:text-ink hover:border-[#0B9B6C]"
                   }`}
                 >
-                  <UserCheck className="w-3.5 h-3.5 text-[#0B9B6C]" aria-hidden="true" />
-                  <span>Care coordinator ({COORDINATOR_DEMO.username})</span>
+                  <BarChart3 className="w-3.5 h-3.5 text-[#0B9B6C]" aria-hidden="true" />
+                  <span>Leadership ({LEADERSHIP_DEMO.username})</span>
                 </button>
               </div>
             )}

@@ -18,7 +18,8 @@ const DOCTOR_STATUS: Record<string, string> = {
 export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload: () => void }) {
   const toast = useToast();
   const [stay, setStay] = useState({ discharge_disposition: d.discharge_disposition ?? "",
-                                     phone_e164: d.demographics.phone ?? "", preferred_language: d.demographics.preferred_language });
+                                     phone_e164: d.demographics.phone ?? "", preferred_language: d.demographics.preferred_language,
+                                     email: d.demographics.email ?? "", email_consent: !!d.demographics.email_consent });
   const [route, setRoute] = useState({ doctor: d.attending_id ? String(d.attending_id) : "", coordinator: d.coordinator_id ? String(d.coordinator_id) : "" });
   const [doctors, setDoctors] = useState<StaffOption[]>([]);
   const [coords, setCoords] = useState<StaffOption[]>([]);
@@ -31,7 +32,7 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
 
   async function saveStay() {
     try {
-      await api(`/api/encounters/${d.id}/stay`, { method: "PATCH", body: JSON.stringify({ ...stay, phone_e164: stay.phone_e164 || "" }) });
+      await api(`/api/encounters/${d.id}/stay`, { method: "PATCH", body: JSON.stringify({ ...stay, phone_e164: stay.phone_e164 || "", email: stay.email.trim() }) });
       toast("ok", "Stay and contact details saved");
       reload();
     } catch (e) {
@@ -86,6 +87,8 @@ export function FrontDeskRecordView({ d, reload }: { d: FrontDeskRecord; reload:
           </div>
           <div className="grid-2" style={{ gap: 12 }}>
             <Field label="Phone"><input type="tel" value={stay.phone_e164} onChange={(e) => setStay({ ...stay, phone_e164: e.target.value })} /></Field>
+            <Field label="Email"><input type="email" value={stay.email} onChange={(e) => setStay({ ...stay, email: e.target.value })} /></Field>
+            <label className="check"><input type="checkbox" checked={stay.email_consent} onChange={(e) => setStay({ ...stay, email_consent: e.target.checked })} /> Email reminders consented</label>
             <Field label="Preferred language">
               <select value={stay.preferred_language} onChange={(e) => setStay({ ...stay, preferred_language: e.target.value })}>
                 {LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

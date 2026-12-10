@@ -36,7 +36,7 @@ interface Identity {
 interface Beds { automatic: boolean; bed_count: number | null; free_count: number; occupied_count: number; next: { ward: string; bed: string } | null; free: { ward: string; bed: string }[] }
 
 interface Form {
-  full_name: string; aadhaar: string; gender: string; age: string; phone_e164: string; preferred_language: string;
+  full_name: string; aadhaar: string; gender: string; age: string; phone_e164: string; email: string; email_consent: boolean; preferred_language: string;
   department_id: string; ward: string; bed_number: string; attending_clinician_id: string; assigned_coordinator_id: string;
   admission_type_id: string; admission_source_id: string;
   number_outpatient: string; number_emergency: string; number_inpatient: string;
@@ -44,7 +44,7 @@ interface Form {
   change: string; diabetesMed: string; insulin: string; is_synthetic: boolean;
 }
 const EMPTY: Form = {
-  full_name: "", aadhaar: "", gender: "", age: "", phone_e164: "", preferred_language: "en",
+  full_name: "", aadhaar: "", gender: "", age: "", phone_e164: "", email: "", email_consent: false, preferred_language: "en",
   department_id: "", ward: "", bed_number: "", attending_clinician_id: "", assigned_coordinator_id: "",
   admission_type_id: "1", admission_source_id: "7",
   number_outpatient: "0", number_emergency: "0", number_inpatient: "0",
@@ -169,6 +169,7 @@ export function NewAdmissionPage() {
       const r = await post<EncounterSummary & { readmission: boolean }>("/api/encounters", {
         mrn: null, full_name: f.full_name, aadhaar: digits(f.aadhaar), gender: f.gender, age: f.age,
         phone_e164: f.phone_e164.trim() || null, preferred_language: f.preferred_language,
+        email: f.email.trim() || null, email_consent: !!f.email.trim() && f.email_consent,
         department_id: num("department_id"), ward: null, bed_number: null,
         attending_clinician_id: num("attending_clinician_id"),
         assigned_coordinator_id: f.assigned_coordinator_id ? num("assigned_coordinator_id") : null,
@@ -247,6 +248,8 @@ export function NewAdmissionPage() {
               </select>
             </Field>
             <Field label="Phone (for reminders)"><input type="tel" value={f.phone_e164} onChange={(e) => set("phone_e164", e.target.value)} placeholder="+91…" /></Field>
+            <Field label="Email (for reminders)"><input type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="name@example.com" /></Field>
+            {f.email.trim() && <label className="check"><input type="checkbox" checked={f.email_consent} onChange={(e) => set("email_consent", e.target.checked)} /> Patient agrees to appointment reminders by email</label>}
             <Field label="Preferred language for discharge notes">
               <select value={f.preferred_language} onChange={(e) => set("preferred_language", e.target.value)}>
                 {LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}

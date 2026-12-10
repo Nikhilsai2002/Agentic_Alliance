@@ -1,5 +1,5 @@
 /**
- * Floating staff assistant. Mounted once in the app shell (outside <Routes>), so it stays
+ * CareBot, the staff assistant. Opened from the sidebar's "Ask CareBot" field. Mounted once in the app shell (outside <Routes>), so it stays
  * open and keeps its conversation while the user moves between screens. The conversation
  * also survives a page reload (sessionStorage, per user).
  *
@@ -7,7 +7,7 @@
  * what the server decided: mode (AI / rules / blocked), which guardrails fired, and links.
  */
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, ChevronDown, Info, Loader2, MessageCircle, RotateCcw, SendHorizontal, ShieldCheck, X } from "lucide-react";
+import { Bot, Info, Loader2, RotateCcw, SendHorizontal, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, errorText } from "../api";
@@ -15,6 +15,12 @@ import type { User } from "../auth";
 import { useTheme } from "../theme";
 
 const MAX_CHARS = 1000;
+const OPEN_EVENT = "careguard:assistant-open";
+
+/** Opens CareBot from anywhere in the app (the sidebar's "Ask CareBot" field). */
+export function openAssistant() {
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT));
+}
 
 interface Link { label: string; to: string }
 interface Msg {
@@ -24,12 +30,26 @@ interface Msg {
   mode?: "ai" | "rules" | "blocked" | "error";
   links?: Link[];
   guardrails?: string[];
-  /** A prepared action (e.g. WhatsApp reminders) that runs only when the user confirms. */
-  action?: { type: string; count: number; label: string; state: "pending" | "sent" | "cancelled" | "expired" };
+  /** Prepared actions (emails, task updates, escalations...): each runs only when confirmed. */
+  actions?: Action[];
+  /** Specialist agents that worked on this answer. */
+  agents?: string[];
+}
+type ActionState = "pending" | "sent" | "cancelled" | "expired" | "failed";
+interface Action {
+  id: string;
+  type: string;
+  agent?: string | null;
+  label: string;
+  count: number;
+  state: ActionState;
+  details?: string[];
+  preview?: { to?: string | null; subject?: string; text: string; channel?: string } | null;
 }
 interface Status {
-  mode: "ai" | "rules";
+  mode: "agents" | "ai" | "rules";
   model: string | null;
+  agents?: string[];
   suggestions: string[];
   capabilities: string[];
   guardrails: string[];
@@ -68,17 +88,74 @@ function load(user: User): Stored {
   return { conversationId: null, messages: [], open: false, suggestions: [] };
 }
 
-type ActionState = NonNullable<Msg["action"]>["state"];
-
-function setActionState(messages: Msg[], id: Msg["id"], state: ActionState): Msg[] {
-  return messages.map((x) => (x.id === id && x.action ? { ...x, action: { ...x.action, state } } : x));
+/** Older stored conversations carry a single `action`; newer ones an `actions` list. */
+function actionsOf(m: Msg & { action?: Action }): Action[] {
+  return m.actions ?? (m.action ? [{ ...m.action, id: m.action.id ?? "a1" }] : []);
 }
 
-/** After a typed confirm/cancel, the most recent pending action is the one resolved. */
+function setActionState(messages: Msg[], msgId: Msg["id"], actionId: string | null, state: ActionState): Msg[] {
+  return messages.map((x) =>
+    x.id === msgId
+      ? { ...x, actions: actionsOf(x).map((a) => (actionId === null || a.id === actionId) && a.state === "pending" ? { ...a, state } : a) }
+      : x,
+  );
+}
+
+/** After a typed confirm/cancel, every pending action of the latest such message is resolved. */
 function markPending(messages: Msg[], state: ActionState | null): Msg[] {
   if (!state) return messages;
-  const last = [...messages].reverse().find((x) => x.action?.state === "pending");
-  return last ? setActionState(messages, last.id, state) : messages;
+  const last = [...messages].reverse().find((x) => actionsOf(x).some((a) => a.state === "pending"));
+  return last ? setActionState(messages, last.id, null, state) : messages;
+}
+
+const STATE_TEXT: Record<Exclude<ActionState, "pending">, string> = {
+  sent: "✓ Done after your confirmation",
+  failed: "Could not be completed: see the reply below",
+  cancelled: "Cancelled: nothing was changed",
+  expired: "Expired: ask again to prepare it",
+};
+
+function ActionCard({ a, busy, onDecide }: { a: Action; busy: boolean; onDecide: (d: "confirm" | "cancel") => void }) {
+  const details = a.details ?? [];
+  return (
+    <div className="mt-2.5 rounded-xl border border-[color:var(--role-accent-tint)] bg-surface p-2.5 text-[12px]">
+      {a.agent && (
+        <div className="text-[10px] font-bold uppercase tracking-wide text-role mb-0.5">{a.agent}</div>
+      )}
+      <div className="font-semibold text-ink">{a.label}</div>
+      {details.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 text-ink-2 list-none p-0">
+          {details.slice(0, 6).map((d, i) => <li key={i} className="truncate" title={d}>• {d}</li>)}
+          {details.length > 6 && <li>• and {details.length - 6} more</li>}
+        </ul>
+      )}
+      {a.preview && (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-[11px] font-semibold text-role">Preview the first message</summary>
+          <div className="mt-1 rounded-lg bg-surface-2 border border-[color:var(--line)] p-2 text-[11px] text-ink-2 whitespace-pre-wrap max-h-48 overflow-y-auto">
+            {a.preview.channel && <div className="font-semibold text-ink">{a.preview.channel}</div>}
+            {a.preview.to && <div>To: {a.preview.to}</div>}
+            {a.preview.subject && <div className="font-semibold text-ink mb-1">Subject: {a.preview.subject}</div>}
+            {a.preview.text}
+          </div>
+        </details>
+      )}
+      {a.state === "pending" ? (
+        <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label={`Confirm: ${a.label}`}>
+          <button type="button" disabled={busy} onClick={() => onDecide("confirm")}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold text-white bg-[#0B9B6C] hover:bg-[#077D57] disabled:opacity-50">
+            <SendHorizontal className="w-3.5 h-3.5" /> Confirm
+          </button>
+          <button type="button" disabled={busy} onClick={() => onDecide("cancel")}
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 disabled:opacity-50">
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="mt-2 text-[11px] font-semibold text-ink-2">{STATE_TEXT[a.state]}</div>
+      )}
+    </div>
+  );
 }
 
 /** Plain-text renderer: "- " lines become a list. React escapes everything (no HTML). */
@@ -142,6 +219,15 @@ export function ChatWidget({ user }: { user: User }) {
 
   const setOpen = (o: boolean) => setState((s) => ({ ...s, open: o }));
 
+  useEffect(() => {
+    const onOpen = () => {
+      setState((s) => ({ ...s, open: true }));
+      setTimeout(() => inputRef.current?.focus(), 60);
+    };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
+
   const send = useCallback(
     async (text: string) => {
       const message = text.trim();
@@ -174,27 +260,29 @@ export function ChatWidget({ user }: { user: User }) {
     [busy, conversationId],
   );
 
-  async function resolveAction(m: Msg, decision: "confirm" | "cancel") {
+  async function resolveAction(m: Msg, a: Action, decision: "confirm" | "cancel") {
     if (busy) return;
     setBusy(true);
-    const echo: Msg = { id: `u${Date.now()}`, sender: "user", text: decision === "confirm" ? m.action!.label : "Cancel" };
+    const echo: Msg = { id: `u${Date.now()}`, sender: "user", text: decision === "confirm" ? `Confirm: ${a.label}` : `Cancel: ${a.label}` };
     setState((s) => ({ ...s, messages: [...s.messages, echo] }));
     try {
       const r = await api<{ message: Msg; suggestions: string[] }>(`/api/assistant/actions/${m.id}`, {
         method: "POST",
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, action_id: a.id }),
       });
+      const failed = decision === "confirm" && r.message.text.startsWith("Could not complete");
       setState((s) => ({
         ...s,
-        messages: [...setActionState(s.messages, m.id, decision === "confirm" ? "sent" : "cancelled"), r.message],
+        messages: [...setActionState(s.messages, m.id, a.id, decision === "cancel" ? "cancelled" : failed ? "failed" : "sent"), r.message],
         suggestions: r.suggestions ?? [],
       }));
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "";
-      const state = code === "action_sent" ? "sent" : code === "action_cancelled" ? "cancelled" : code === "action_expired" ? "expired" : null;
+      const known: Record<string, ActionState> = { action_sent: "sent", action_cancelled: "cancelled", action_expired: "expired", action_failed: "failed" };
+      const st = known[code] ?? null;
       setState((s) => ({
         ...s,
-        messages: [...(state ? setActionState(s.messages, m.id, state) : s.messages),
+        messages: [...(st ? setActionState(s.messages, m.id, a.id, st) : s.messages),
           { id: `e${Date.now()}`, sender: "assistant", text: errorText(e), mode: "error" }],
       }));
     } finally {
@@ -220,7 +308,7 @@ export function ChatWidget({ user }: { user: User }) {
   }
 
   // While an action waits for Confirm/Cancel, don't offer other one-click questions
-  const awaitingConfirm = messages.some((m) => m.action?.state === "pending");
+  const awaitingConfirm = messages.some((m) => actionsOf(m).some((a) => a.state === "pending"));
   const suggestions = awaitingConfirm ? [] : state.suggestions.length ? state.suggestions : status?.suggestions ?? [];
   const firstName = user.first_name || user.full_name.split(" ")[0];
 
@@ -236,8 +324,8 @@ export function ChatWidget({ user }: { user: User }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? undefined : { opacity: 0, y: 16, scale: 0.96 }}
             transition={{ duration: 0.18 }}
-            style={{ transformOrigin: "bottom right" }}
-            className="fixed z-[65] bottom-24 right-2 left-2 sm:left-auto sm:right-5 sm:w-[390px] h-[min(620px,calc(100dvh-120px))] flex flex-col rounded-3xl overflow-hidden border border-[color:var(--line)] bg-surface text-ink shadow-glass"
+            style={{ transformOrigin: "top right" }}
+            className="fixed z-[65] top-20 bottom-4 right-2 left-2 sm:left-auto sm:right-5 sm:w-[420px] flex flex-col rounded-3xl overflow-hidden border border-[color:var(--line)] bg-surface text-ink shadow-glass"
           >
             {/* Header */}
             <header className="relative shrink-0 text-white bg-gradient-to-br from-[#0B9B6C] to-[#077D57] px-4 pt-4 pb-6">
@@ -247,9 +335,9 @@ export function ChatWidget({ user }: { user: User }) {
                   <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#34D399] ring-2 ring-[#077D57]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="font-extrabold text-[15px] leading-tight">CareGuard Assistant</div>
+                  <div className="font-extrabold text-[15px] leading-tight">CareBot</div>
                   <div className="text-[11px] text-white/85 truncate">
-                    {status ? "Online" : "Connecting…"}
+                    Your AI health assistant · {status ? "Online" : "Connecting…"}
                   </div>
                 </div>
                 <button type="button" onClick={() => setShowInfo((v) => !v)} className="p-1.5 rounded-lg hover:bg-white/15" aria-label="How the assistant is protected" title="Guardrails">
@@ -258,8 +346,8 @@ export function ChatWidget({ user }: { user: User }) {
                 <button type="button" onClick={newChat} className="p-1.5 rounded-lg hover:bg-white/15" aria-label="Start a new chat" title="New chat">
                   <RotateCcw className="w-4 h-4" />
                 </button>
-                <button type="button" onClick={() => setOpen(false)} className="p-1.5 rounded-lg hover:bg-white/15" aria-label="Minimise assistant" title="Minimise">
-                  <ChevronDown className="w-4 h-4" />
+                <button type="button" onClick={() => setOpen(false)} className="p-1.5 rounded-lg hover:bg-white/15" aria-label="Close CareBot" title="Close (keeps the conversation)">
+                  <X className="w-4 h-4" />
                 </button>
               </div>
               <svg className="absolute -bottom-px left-0 w-full h-4 text-surface" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true">
@@ -283,7 +371,10 @@ export function ChatWidget({ user }: { user: User }) {
               <div className="flex gap-2 items-end">
                 <span className="w-7 h-7 rounded-full bg-[var(--role-accent-soft)] text-role flex items-center justify-center shrink-0"><Bot className="w-4 h-4" /></span>
                 <div className="max-w-[85%] rounded-2xl rounded-bl-md px-3 py-2 text-[13px] bg-surface-2 border border-[color:var(--line)]">
-                  Hi {firstName}! I'm the CareGuard assistant. I can look up patients, workload, beds and the risk model, limited to what your role can see.
+                  Hi {firstName}! I'm CareBot, your CareGuard assistant. I can look up patients, workload, beds and the risk model, limited to what your role can see.
+                  {!!status?.agents?.length && (
+                    <> My agents can also do work for you ({status.agents.join(", ")}). Nothing changes until you press Confirm.</>
+                  )}
                 </div>
               </div>
 
@@ -311,23 +402,17 @@ export function ChatWidget({ user }: { user: User }) {
                           ))}
                         </div>
                       )}
-                      {m.action && (
-                        m.action.state === "pending" ? (
-                          <div className="flex flex-wrap gap-1.5 mt-2.5" role="group" aria-label="Confirm action">
-                            <button type="button" disabled={busy} onClick={() => resolveAction(m, "confirm")}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold text-white bg-[#0B9B6C] hover:bg-[#077D57] disabled:opacity-50">
-                              <SendHorizontal className="w-3.5 h-3.5" /> Confirm: {m.action.label}
-                            </button>
-                            <button type="button" disabled={busy} onClick={() => resolveAction(m, "cancel")}
-                                    className="px-3 py-1.5 rounded-full text-xs font-semibold border border-[color:var(--line-strong)] bg-surface text-ink hover:bg-surface-2 disabled:opacity-50">
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="mt-2 text-[11px] font-semibold text-ink-2">
-                            {{ sent: "✓ Sent after your confirmation", cancelled: "Cancelled: nothing was sent", expired: "Expired: ask again to prepare a new list" }[m.action.state]}
-                          </div>
-                        )
+                      {actionsOf(m).map((a) => (
+                        <ActionCard key={a.id} a={a} busy={busy} onDecide={(d) => resolveAction(m, a, d)} />
+                      ))}
+                      {!!m.agents?.length && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {m.agents.map((ag) => (
+                            <span key={ag} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--role-accent-soft)] text-role">
+                              <Bot className="w-2.5 h-2.5" aria-hidden="true" />{ag}
+                            </span>
+                          ))}
+                        </div>
                       )}
                       {(m.mode || m.guardrails?.length) && (
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
@@ -348,7 +433,7 @@ export function ChatWidget({ user }: { user: User }) {
                 <div className="flex gap-2 items-center text-xs text-ink-2" role="status">
                   <span className="w-7 h-7 rounded-full bg-[var(--role-accent-soft)] text-role flex items-center justify-center"><Bot className="w-4 h-4" /></span>
                   <span className="px-3 py-2 rounded-2xl bg-surface-2 border border-[color:var(--line)] inline-flex items-center gap-1.5">
-                    Assistant is thinking
+                    {status?.mode === "agents" ? "CareBot's agents are working" : "CareBot is thinking"}
                     <span className="inline-flex gap-0.5" aria-hidden="true">
                       {[0, 1, 2].map((i) => (
                         <span key={i} className="w-1 h-1 rounded-full bg-[var(--role-accent)] animate-bounce" style={{ animationDelay: `${i * 120}ms` }} />
@@ -399,18 +484,6 @@ export function ChatWidget({ user }: { user: User }) {
         )}
       </AnimatePresence>
 
-      {/* Launcher: always visible, bottom-right, on every screen */}
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-label={open ? "Close assistant" : "Open CareGuard assistant"}
-        title={open ? "Close assistant" : "Ask CareGuard Assistant"}
-        className="fixed z-[66] bottom-5 right-5 w-14 h-14 rounded-full text-white bg-gradient-to-br from-[#10B981] to-[#077D57] shadow-[0_10px_30px_rgba(11,155,108,0.45)] flex items-center justify-center hover:scale-105 active:scale-95 transition-transform focus:outline-none focus-visible:ring-4 focus-visible:ring-[var(--role-accent-tint)]"
-      >
-        {open ? <X className="w-6 h-6" /> : <MessageCircle className="w-6 h-6" />}
-        {!open && <span className="absolute top-1 right-1 w-3 h-3 rounded-full bg-[#34D399] ring-2 ring-white" aria-hidden="true" />}
-      </button>
     </>
   );
 }

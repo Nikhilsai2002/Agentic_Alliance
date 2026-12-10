@@ -1200,3 +1200,48 @@ tr.row-alert td { background: var(--red-soft); }
 .today-row .grow { flex: 1; min-width: 0; }
 .today-row .cell-sub { display: block; }
 .today-day { flex: none; min-width: 64px; font-size: 0.78rem; color: var(--ink-2); text-align: right; }
+
+/* Ask CareBot: rotating multicolour border with a soft glow (sidebar) */
+@property --ai-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.ai-glow {
+  position: relative;
+  padding: 2px;
+  isolation: isolate;
+  background: conic-gradient(from var(--ai-angle), #4285f4, #34a853, #fbbc05, #ea4335, #a142f4, #4285f4);
+  animation: ai-spin 4s linear infinite;
+}
+.ai-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: inherit;
+  filter: blur(8px);
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+.ai-glow:hover::before,
+.ai-glow:focus-visible::before {
+  opacity: 0.9;
+}
+.ai-glow:focus-visible {
+  outline: none;
+}
+.ai-sparkle {
+  color: #8ab4f8;
+}
+@keyframes ai-spin {
+  to {
+    --ai-angle: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-glow {
+    animation: none;
+  }
+}

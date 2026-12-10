@@ -13,6 +13,7 @@ os.environ["EMAIL_MODE"] = "memory"  # never send real email from tests
 os.environ["LLM_PROVIDER"] = ""  # never call the real AI provider; tests fake it when needed
 os.environ["LLM_API_KEY"] = ""
 os.environ["ANTHROPIC_API_KEY"] = ""  # never call Claude from tests either
+os.environ["PATIENT_EMAIL_REDIRECT"] = ""  # a local .env must not change test emails
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

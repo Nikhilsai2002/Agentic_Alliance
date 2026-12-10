@@ -180,7 +180,7 @@ export interface FollowUpWindow {
 }
 
 export interface EncounterDetail extends EncounterSummary {
-  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean };
+  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; email?: string | null; email_consent?: boolean; is_synthetic: boolean };
   medical_history: {
     diagnoses: { code: string; group: string }[];
     number_diagnoses: number | null;
@@ -283,7 +283,7 @@ export interface Department {
 export interface FrontDeskRecord extends EncounterSummary {
   view: "front_desk";
   readmission_link?: ReadmissionLink;
-  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; is_synthetic: boolean; aadhaar: string | null };
+  demographics: { mrn: string; full_name: string; sex: string | null; age_band: string | null; preferred_language: string; phone: string | null; email?: string | null; email_consent?: boolean; is_synthetic: boolean; aadhaar: string | null };
   encounters: { id: number; encounter_code: string | null; department: string; status: string; admitted_at: string; discharged_at: string | null; is_readmission: boolean; current: boolean }[];
   reports: Report[];
 }

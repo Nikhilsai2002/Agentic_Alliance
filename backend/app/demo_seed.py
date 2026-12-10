@@ -277,8 +277,19 @@ class Seeder:
                         age_band=r.get("age"),
                         phone_e164=f"+9198{self.rng.randint(10000000, 99999999)}",
                         preferred_language=self.rng.choice(LANGUAGES), is_synthetic=True)
+            # Synthetic email (example.com never delivers); ~12% have none on file so the
+            # Outreach agent shows "skipped: no email address"
+            erng = random.Random(f"email-{mrn}")  # own RNG: the demo stays identical
+            if erng.random() < 0.88:
+                local = ".".join(p.full_name.lower().split()[:2])
+                p.email = f"{local}.{mrn.lower()}@example.com"
             self.db.add(p)
             self.db.flush()
+            if p.email and erng.random() < 0.9:
+                self.db.add(Consent(
+                    patient_id=p.id, channel="email", language=p.preferred_language,
+                    purposes=["reminders"], method="verbal_witnessed",
+                    granted_at=clock.now(), granted_by=self.admin.id))
             # Synthetic consent records (granted / pending / revoked mix)
             roll_c = self.rng.random()
             if roll_c < 0.78:

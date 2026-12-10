@@ -83,6 +83,21 @@ class Settings(BaseSettings):
     whatsapp_reminder_template: str = "follow_up_reminder"  # Meta-approved template name
     whatsapp_template_language: str = "en"
 
+    # Patient email (Outreach agent). Delivery uses EMAIL_MODE/SMTP_* above.
+    # Safety net for demos with synthetic addresses: when set, EVERY patient email is delivered
+    # to this one inbox instead (the intended recipient is shown in the subject and body).
+    patient_email_redirect: str = ""
+    hospital_name: str = "CareGuard Hospital"
+    clinic_phone: str = ""  # shown in patient emails ("call the clinic desk" when empty)
+
+    # Multi-agent CareBot (Claude tool use). Needs ANTHROPIC_API_KEY and the assistant
+    # feature switched on in Admin -> AI Governance; otherwise CareBot uses keyword rules.
+    agents_enabled: bool = True
+    agent_provider: str = "auto"  # auto: Claude first, Groq if Claude is unusable | claude | groq
+    agent_effort: str = "low"  # low | medium | high: depth of planning vs. speed
+    agent_timeout_seconds: float = 60.0  # per Claude call
+    agent_deadline_seconds: float = 120.0  # whole request (all agents together)
+
     # ABHA (Ayushman Bharat Health Account, ABDM).
     #   simulator    - offline: OTPs are shown on screen, demo ABHA accounts and records;
     #                  nothing leaves the hospital

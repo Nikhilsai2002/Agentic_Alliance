@@ -312,7 +312,9 @@ def front_desk_detail(db: Session, enc: Encounter) -> dict:
         "readmission_link": readmission_link(db, enc),
         "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
                          "age_band": p.age_band, "preferred_language": p.preferred_language,
-                         "phone": p.phone_e164, "is_synthetic": p.is_synthetic,
+                         "phone": p.phone_e164, "email": p.email,
+                         "email_consent": email_consent(db, p),
+                         "is_synthetic": p.is_synthetic,
                          "aadhaar": f"XXXX XXXX {p.aadhaar_last4}" if p.aadhaar_last4 else None},
         "encounters": [{"id": e.id, "encounter_code": e.encounter_code,
                         "department": e.department.name, "status": e.status.value,
@@ -346,6 +348,7 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
         "demographics": {"mrn": p.mrn, "full_name": p.full_name, "sex": p.sex,
                          "age_band": p.age_band, "preferred_language": p.preferred_language,
                          "phone": ("•••• " + p.phone_e164[-4:]) if p.phone_e164 else None,
+                         "email": mask_email(p.email),
                          "is_synthetic": p.is_synthetic},
         "medical_history": medical_history(enc),
         "encounters": [{"id": e.id, "encounter_code": e.encounter_code,
@@ -403,3 +406,18 @@ def encounter_detail(db: Session, enc: Encounter) -> dict:
             .order_by(ClinicalReport.id.desc()))],
         "view": "clinical",
     }
+
+
+def mask_email(email: str | None) -> str | None:
+    if not email or "@" not in email:
+        return None
+    local, domain = email.split("@", 1)
+    return f"{local[:2]}•••@{domain}"
+
+
+def email_consent(db, patient) -> bool:
+    from app.models import Consent
+    latest = db.scalar(select(Consent).where(Consent.patient_id == patient.id,
+                                             Consent.channel == "email")
+                       .order_by(Consent.granted_at.desc(), Consent.id.desc()).limit(1))
+    return bool(latest and latest.revoked_at is None and "reminders" in (latest.purposes or []))

@@ -141,6 +141,11 @@ def _client() -> anthropic.Anthropic:
     return _claude_client
 
 
+def claude_client() -> anthropic.Anthropic:
+    """Shared Claude client (also used by CareBot's agents in app.services.agents)."""
+    return _client()
+
+
 def _claude(system: str, user: str, max_tokens: int, timeout: float | None) -> dict:
     s = get_settings()
     try:

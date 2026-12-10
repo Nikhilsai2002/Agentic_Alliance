@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
 import uuid
 
@@ -26,11 +27,12 @@ from app import clock
 from app.config import get_settings
 from app.db import ReadOnlySessionLocal
 from app.models import AssistantMessage, Encounter, Role, User
+from app.services import agents, audit_chain, llm, scoping
 from app.services import ai_governance as gov
 from app.services import assistant_guard as guard
 from app.services import assistant_tools as tools
-from app.services import audit_chain, llm, scoping
 
+log = logging.getLogger("careguard.assistant")
 FEATURE = "assistant"
 RATE_WINDOW_MIN, RATE_PER_WINDOW, RATE_PER_DAY = 5, 20, 300
 MAX_CALLS = 2
@@ -62,7 +64,7 @@ SUGGESTIONS = {
                       "How do I admit a returning patient?"],
     Role.CLINICIAN: ["Who is waiting for my review?", "Show my highest-risk patients",
                      "How accurate is the risk model?"],
-    Role.COORDINATOR: ["What is overdue for me?", "Send follow-up reminders to my patients",
+    Role.COORDINATOR: ["Plan my day", "Email appointment reminders to my follow-up patients",
                        "Any open escalations?"],
     Role.ADMIN: ["Give me today's census", "How accurate is the risk model?",
                  "Any open escalations?"],
@@ -82,10 +84,14 @@ GUARDRAILS = [
 # ------------------------------------------------------------------ public API
 def status(db: Session, user: User) -> dict:
     ai = gov.allowed(db, FEATURE, user)
-    return {"mode": "ai" if ai else "rules",
-            "model": get_settings().assistant_model if ai else None,
+    multi = agents.enabled(db, user)
+    s = get_settings()
+    return {"mode": "agents" if multi else "ai" if ai else "rules",
+            "model": agents.model_label() if multi else s.assistant_model if ai else None,
+            "agents": agents.specialists_for(user) if multi else [],
             "suggestions": SUGGESTIONS[user.role],
-            "capabilities": [tools.TOOLS[k].title for k in tools.tools_for(user)],
+            "capabilities": agents.specialists_for(user)
+            + [tools.TOOLS[k].title for k in tools.tools_for(user)],
             "guardrails": GUARDRAILS,
             "disclaimer": "Decision support only; check the record."}
 
@@ -134,70 +140,90 @@ def chat(db: Session, user: User, message: str, conversation_id: str | None) -> 
         context_tok = None if toks else _context_patient(db, ro, user, conv, refs)
         hist = _history_for_llm(db, user, conv, cands, refs)
 
-        # Hybrid routing: clear questions are routed by keyword rules (no AI call, saves the
-        # provider's per-minute quota); the AI planner handles everything the rules can't.
-        use_ai = gov.allowed(db, FEATURE, user)
-        rules = _rules_plan(user, text, toks[0] if toks else context_tok)
-        if ambiguous and not toks:
-            rules = {"action": "answer", "text": CANNED["ambiguous"], "trusted": True}
-        plan = rules if (rules["action"] == "tools" or not use_ai
-                         or (ambiguous and not toks)) else None
-        if plan is None:
+        # Multi-agent CareBot (Claude tool use) when configured; keyword rules otherwise
+        run, actions, agents_used = None, [], []
+        rules0 = _rules_plan(user, text, toks[0] if toks else context_tok)
+        quick = rules0["action"] == "answer" and rules0.get("trusted")
+        if agents.enabled(db, user) and not quick and not (ambiguous and not toks):
             try:
-                plan = _ai_plan(user, text, hist, context_tok)
-            except llm.LLMUnavailable:
+                run = agents.run(user, ro, refs, text, hist, context_tok)
+            except agents.AgentUnavailable as exc:
+                log.warning("CareBot agents unavailable, using rules: %s", exc)
                 flags.append("ai_unavailable_rules_used")
-                use_ai = False
-                plan = rules
-
-        results, ran = {}, []
-        if plan["action"] == "tools":
-            for call in plan["calls"][:MAX_CALLS]:
-                try:
-                    results[call["tool"]] = tools.run(ctx, call["tool"], call.get("args"))
-                    ran.append(call["tool"])
-                except tools.ToolError as exc:
-                    flags.append(f"tool_{exc}")
-            if not results:
-                plan = {"action": "refuse", "reason": "not_permitted"}
-            for r in results.values():  # server-side only: never shown to the AI
-                action = r.pop("_action", None) or action
-
-        suggestions = SUGGESTIONS[user.role]
-        mode = "ai" if (use_ai and plan is not rules) else "rules"
-        if plan["action"] == "tools":
-            answer = None
-            # Anything that leads to messaging patients is worded by a fixed template
-            if use_ai and "prepare_follow_up_reminders" not in results:
-                try:
-                    draft, sugg = _ai_compose(user, text, results)
-                    answer, out_flags = guard.check_output(draft, refs, results)
-                    flags += out_flags
-                    if answer is not None:
-                        mode = "ai"
-                        # Short AI follow-ups first, then the role's standard questions
-                        suggestions = list(dict.fromkeys(sugg[:2] + suggestions))
-                except llm.LLMUnavailable:
-                    flags.append("ai_unavailable_template_used")
-            if answer is None:
-                answer = render(results)
-                mode = "rules"
-        elif plan["action"] == "answer" and plan.get("trusted"):
-            answer = plan["text"]  # fixed text written by us (rules mode)
-        elif plan["action"] == "answer":
-            answer, out_flags = guard.check_output(plan["text"], refs, {})
+        if run is not None:
+            mode, ran, agents_used = "ai", list(dict.fromkeys(run.tools_used)), run.agents_used
+            answer, out_flags = guard.check_output(run.answer, refs, run.results)
             flags += out_flags
-            answer = answer or CANNED["out_of_scope"]
-        else:
-            reason = plan.get("reason", "out_of_scope")
-            if reason == "not_permitted":
-                caps = ", ".join(tools.TOOLS[k].title.lower() for k in tools.tools_for(user))
-                answer = (f"That isn't available to your role. I can help with: {caps}.")
+            if answer is None:
+                answer = run.template()
+                flags.append("agent_answer_template")
+            actions = run.actions
+            suggestions = SUGGESTIONS[user.role]
+        if run is None:
+            # Hybrid routing: clear questions are routed by keyword rules (no AI call, saves the
+            # provider's per-minute quota); the AI planner handles everything the rules can't.
+            use_ai = gov.allowed(db, FEATURE, user)
+            rules = _rules_plan(user, text, toks[0] if toks else context_tok)
+            if ambiguous and not toks:
+                rules = {"action": "answer", "text": CANNED["ambiguous"], "trusted": True}
+            plan = rules if (rules["action"] == "tools" or not use_ai
+                             or (ambiguous and not toks)) else None
+            if plan is None:
+                try:
+                    plan = _ai_plan(user, text, hist, context_tok)
+                except llm.LLMUnavailable:
+                    flags.append("ai_unavailable_rules_used")
+                    use_ai = False
+                    plan = rules
+
+            results, ran = {}, []
+            if plan["action"] == "tools":
+                for call in plan["calls"][:MAX_CALLS]:
+                    try:
+                        results[call["tool"]] = tools.run(ctx, call["tool"], call.get("args"))
+                        ran.append(call["tool"])
+                    except tools.ToolError as exc:
+                        flags.append(f"tool_{exc}")
+                if not results:
+                    plan = {"action": "refuse", "reason": "not_permitted"}
+                for r in results.values():  # server-side only: never shown to the AI
+                    action = r.pop("_action", None) or action
+
+            suggestions = SUGGESTIONS[user.role]
+            mode = "ai" if (use_ai and plan is not rules) else "rules"
+            if plan["action"] == "tools":
+                answer = None
+                # Anything that leads to messaging patients is worded by a fixed template
+                if use_ai and "prepare_follow_up_reminders" not in results:
+                    try:
+                        draft, sugg = _ai_compose(user, text, results)
+                        answer, out_flags = guard.check_output(draft, refs, results)
+                        flags += out_flags
+                        if answer is not None:
+                            mode = "ai"
+                            # Short AI follow-ups first, then the role's standard questions
+                            suggestions = list(dict.fromkeys(sugg[:2] + suggestions))
+                    except llm.LLMUnavailable:
+                        flags.append("ai_unavailable_template_used")
+                if answer is None:
+                    answer = render(results)
+                    mode = "rules"
+            elif plan["action"] == "answer" and plan.get("trusted"):
+                answer = plan["text"]  # fixed text written by us (rules mode)
+            elif plan["action"] == "answer":
+                answer, out_flags = guard.check_output(plan["text"], refs, {})
+                flags += out_flags
+                answer = answer or CANNED["out_of_scope"]
             else:
-                answer = CANNED.get(reason, CANNED["out_of_scope"])
-            flags.append(f"refused_{reason}")
-            if reason == "clinical_safety":
-                mode = "blocked"
+                reason = plan.get("reason", "out_of_scope")
+                if reason == "not_permitted":
+                    caps = ", ".join(tools.TOOLS[k].title.lower() for k in tools.tools_for(user))
+                    answer = (f"That isn't available to your role. I can help with: {caps}.")
+                else:
+                    answer = CANNED.get(reason, CANNED["out_of_scope"])
+                flags.append(f"refused_{reason}")
+                if reason == "clinical_safety":
+                    mode = "blocked"
 
         if unresolved:
             answer = ("I couldn't find one of the patients you mentioned among the patients "
@@ -209,10 +235,15 @@ def chat(db: Session, user: User, message: str, conversation_id: str | None) -> 
         suggestions = [guard.restore_tokens(s, refs) for s in suggestions
                        if all(t in refs.data for t in guard.TOKEN_RE.findall(s))][:3]
         encounters = [refs.data[t]["encounter_id"] for t in used]
-    if action:
+    if action:  # keyword-rules path: the WhatsApp reminder preview
+        n = len(action["encounter_ids"])
+        actions = [{"id": "a1", "type": action["type"], "agent": "CareBot",
+                    "label": f"Send {n} WhatsApp reminder{'s' if n != 1 else ''}",
+                    "payload": {"encounter_ids": action["encounter_ids"]}, "details": []}]
+    if actions:
         suggestions = []
     return _store(db, user, conv, screen.text, final, mode, ran, flags, links, suggestions,
-                  encounters, action=action)
+                  encounters, actions=actions, agents_used=agents_used)
 
 
 # ------------------------------------------------------------------ actions (human-confirmed)
@@ -222,69 +253,100 @@ CONFIRM_RE = re.compile(r"^\s*(yes|y|yep|confirm(ed)?|ok(ay)?|go ahead|send( the
 CANCEL_RE = re.compile(r"^\s*(no|n|cancel|stop|don'?t send|do not send)\s*[.!]*\s*$", re.I)
 
 
-def _action_of(m: AssistantMessage) -> dict | None:
+def _actions_of(m: AssistantMessage) -> list[dict]:
+    """Prepared actions on an assistant message (several since the multi-agent CareBot;
+    older messages carry one legacy "action")."""
     for t in m.tools_json or []:
-        if isinstance(t, dict) and isinstance(t.get("action"), dict):
-            return t["action"]
-    return None
+        if not isinstance(t, dict):
+            continue
+        if isinstance(t.get("actions"), list) and t["actions"]:
+            return t["actions"]
+        if isinstance(t.get("action"), dict):
+            a = t["action"]
+            n = len(a.get("encounter_ids", []))
+            return [{"id": "a1", "type": a["type"], "agent": "CareBot",
+                     "label": f"Send {n} WhatsApp reminder{'s' if n != 1 else ''}",
+                     "payload": {"encounter_ids": a.get("encounter_ids", [])}, "details": []}]
+    return []
 
 
-def _action_states(db: Session, user: User, conv: str) -> dict[int, str]:
-    """message id -> pending | sent | cancelled | expired, for prepared actions."""
+def _action_states(db: Session, user: User, conv: str) -> dict[int, dict[str, str]]:
+    """message id -> {action id -> pending | sent | cancelled | expired | failed}."""
     rows = list(db.scalars(select(AssistantMessage).where(
         AssistantMessage.user_id == user.id, AssistantMessage.conversation_id == conv,
         AssistantMessage.sender == "assistant").order_by(AssistantMessage.id)))
-    resolved = {t["resolves"]: t.get("outcome") for m in rows for t in (m.tools_json or [])
-                if isinstance(t, dict) and t.get("resolves")}
-    states = {}
+    resolved: dict[tuple[int, str], str] = {}
     for m in rows:
-        if _action_of(m):
-            if m.id in resolved:
-                states[m.id] = "sent" if resolved[m.id] == "confirm" else "cancelled"
-            elif m.created_at < clock.now() - dt.timedelta(minutes=ACTION_TTL_MIN):
-                states[m.id] = "expired"
-            else:
-                states[m.id] = "pending"
+        for t in m.tools_json or []:
+            if isinstance(t, dict) and t.get("resolves"):
+                outcome = t.get("outcome")
+                state = ("sent" if outcome == "confirm" and t.get("ok", True)
+                         else "failed" if outcome == "confirm" else "cancelled")
+                resolved[(t["resolves"], t.get("action_id") or "a1")] = state
+    states: dict[int, dict[str, str]] = {}
+    stale = clock.now() - dt.timedelta(minutes=ACTION_TTL_MIN)
+    for m in rows:
+        acts = _actions_of(m)
+        if acts:
+            states[m.id] = {a["id"]: resolved.get((m.id, a["id"]))
+                            or ("expired" if m.created_at < stale else "pending") for a in acts}
     return states
 
 
 def _pending_action_message(db, user, conv) -> AssistantMessage | None:
     states = _action_states(db, user, conv)
-    ids = [i for i, s in states.items() if s == "pending"]
+    ids = [i for i, st in states.items() if "pending" in st.values()]
     return db.get(AssistantMessage, max(ids)) if ids else None
 
 
-def resolve_action(db: Session, user: User, message_id: int, decision: str,
-                   typed: str | None = None) -> dict:
-    from app.services import reminders  # sending lives outside the read-only assistant path
+ACTION_ERRORS = {"sent": "This was already done.", "failed": "This was already tried.",
+                 "cancelled": "This was cancelled.",
+                 "expired": "This expired. Ask me to prepare it again."}
 
+
+def resolve_action(db: Session, user: User, message_id: int, decision: str,
+                   typed: str | None = None, action_id: str | None = None) -> dict:
     m = db.get(AssistantMessage, message_id)
-    if m is None or m.user_id != user.id or m.sender != "assistant" or not _action_of(m):
+    acts = _actions_of(m) if m else []
+    if m is None or m.user_id != user.id or m.sender != "assistant" or not acts:
         raise HTTPException(404, {"code": "no_action", "message": "Nothing to confirm"})
-    state = _action_states(db, user, m.conversation_id).get(m.id)
-    if state != "pending":
-        raise HTTPException(409, {"code": f"action_{state}",
-                                  "message": {"sent": "These reminders were already sent.",
-                                              "cancelled": "This was cancelled.",
-                                              "expired": "This expired. Ask me to prepare the "
-                                                         "reminders again."}[state]})
-    action = _action_of(m)
-    marker = {"tools": [action["type"]], "resolves": m.id, "outcome": decision}
-    if decision == "cancel":
-        text, links = "Cancelled. No reminders were sent.", []
-    else:
-        r = reminders.send(db, user, action["encounter_ids"], via="assistant")
-        text = _sent_summary(r)
-        links = [{"label": f"Open WhatsApp for {x['patient']}", "to": x["url"]}
-                 for x in r["links"][:6]] or [
-            {"label": f"{x['patient']} ({x['mrn']})", "to": link}
-            for x in r["sent"][:6] if (link := tools.patient_link(user, x["encounter_id"]))]
-        marker["sent"] = [x["encounter_id"] for x in r["sent"]]
-    return _store(db, user, m.conversation_id,
-                  typed or ("Confirm: send the reminders" if decision == "confirm"
-                            else "Cancel the reminders"),
-                  text, "rules", [action["type"]], [f"action_{decision}"], links,
-                  SUGGESTIONS[user.role], [], marker=marker)
+    states = _action_states(db, user, m.conversation_id).get(m.id, {})
+    if action_id:
+        targets = [a for a in acts if a["id"] == action_id]
+        if not targets:
+            raise HTTPException(404, {"code": "no_action", "message": "Nothing to confirm"})
+    elif typed:  # "yes" / "cancel" typed in the chat: every pending action of the message
+        targets = [a for a in acts if states.get(a["id"]) == "pending"] or acts[:1]
+    else:  # legacy button without an id: the first pending action
+        targets = [next((a for a in acts if states.get(a["id"]) == "pending"), acts[0])]
+    if len(targets) == 1 and states.get(targets[0]["id"]) != "pending":
+        st = states.get(targets[0]["id"], "expired")
+        raise HTTPException(409, {"code": f"action_{st}", "message": ACTION_ERRORS[st]})
+
+    texts, links, markers, touched = [], [], [], []
+    for a in targets:
+        if states.get(a["id"]) != "pending":
+            continue
+        marker = {"tools": [a["type"]], "resolves": m.id, "action_id": a["id"],
+                  "outcome": decision}
+        if decision == "cancel":
+            texts.append(f"Cancelled: {a['label']}. Nothing was changed.")
+        else:
+            ok, text, lk, encs = agents.execute(db, user, a)
+            marker["ok"] = ok
+            if a["type"] in ("send_follow_up_reminders", "send_whatsapp_reminders"):
+                marker["sent"] = encs
+            texts.append(text)
+            links += lk
+            touched += encs
+            if ok and not lk and len(encs) == 1 and (link := tools.patient_link(user, encs[0])):
+                links.append({"label": "Open patient", "to": link})
+        markers.append(marker)
+    label = targets[0]["label"] if len(targets) == 1 else f"{len(targets)} prepared actions"
+    user_text = typed or (f"Confirm: {label}" if decision == "confirm" else f"Cancel: {label}")
+    return _store(db, user, m.conversation_id, user_text, "\n\n".join(texts), "rules",
+                  [t["type"] for t in targets], [f"action_{decision}"], links[:6],
+                  SUGGESTIONS[user.role], touched, markers=markers)
 
 
 def _sent_summary(r: dict) -> str:
@@ -579,7 +641,7 @@ def _t_guidelines(r):
     if not r["passages"]:
         return r["note"]
     return "From the hospital guidelines:\n" + _bullets(
-        [f"[{p['tag']}] {p['document']}: {p['text'][:220]}â€¦" for p in r["passages"]])
+        [f"[{p['tag']}] {p['document']}: {p['text'][:220]}…" for p in r["passages"]])
 
 
 def _t_help(r):
@@ -664,36 +726,48 @@ def _history_for_llm(db, user, conv, cands, refs) -> list[dict]:
 
 
 def _store(db, user, conv, user_text, reply, mode, tools_run, flags, links, suggestions,
-           encounters, action: dict | None = None, marker: dict | None = None) -> dict:
+           encounters, actions: list[dict] | None = None, markers: list[dict] | None = None,
+           agents_used: list[str] | None = None) -> dict:
     flags = list(dict.fromkeys(flags))
     entry = {"tools": tools_run, "encounters": encounters}
-    if action:
-        entry["action"] = action
+    if actions:
+        entry["actions"] = actions
+    if agents_used:
+        entry["agents"] = agents_used
     db.add(AssistantMessage(user_id=user.id, conversation_id=conv, sender="user",
                             content=user_text[:4000], mode=mode))
     msg = AssistantMessage(user_id=user.id, conversation_id=conv, sender="assistant",
                            content=reply[:4000], mode=mode,
-                           tools_json=[entry] + ([marker] if marker else []),
+                           tools_json=[entry] + (markers or []),
                            guardrails_json=flags, links_json=links)
     db.add(msg)
     db.flush()
     audit_chain.record(db, user, "assistant.chat", "assistant", conv,
                        {"mode": mode, "tools": tools_run, "guardrails": flags,
-                        "encounters": encounters,
-                        "action": action["type"] if action else None,
-                        "resolves": marker.get("resolves") if marker else None})
+                        "encounters": encounters, "agents": agents_used or [],
+                        "actions": [a["type"] for a in actions or []],
+                        "resolves": [(x["resolves"], x.get("action_id"), x.get("outcome"))
+                                     for x in markers or []]})
     db.commit()
-    return {"conversation_id": conv, "message": _out(msg, "pending" if action else None),
+    states = {a["id"]: "pending" for a in actions or []}
+    return {"conversation_id": conv, "message": _out(msg, states),
             "suggestions": suggestions}
 
 
-def _out(m: AssistantMessage, action_state: str | None = None) -> dict:
+def _out(m: AssistantMessage, action_states: dict[str, str] | None = None) -> dict:
     out = {"id": m.id, "sender": m.sender, "text": m.content, "mode": m.mode,
            "links": m.links_json or [], "guardrails": m.guardrails_json or [],
            "at": m.created_at.isoformat() if m.created_at else None}
-    action = _action_of(m)
-    if action:
-        n = len(action.get("encounter_ids", []))
-        out["action"] = {"type": action["type"], "count": n, "state": action_state or "pending",
-                         "label": f"Send {n} WhatsApp reminder{'s' if n != 1 else ''}"}
+    for t in m.tools_json or []:
+        if isinstance(t, dict) and t.get("agents"):
+            out["agents"] = t["agents"]
+    acts = _actions_of(m)
+    if acts:
+        states = action_states or {}
+        out["actions"] = [{
+            "id": a["id"], "type": a["type"], "agent": a.get("agent"), "label": a["label"],
+            "count": len((a.get("payload") or {}).get("encounter_ids", [])) or 1,
+            "state": states.get(a["id"], "pending"), "details": a.get("details") or [],
+            "preview": a.get("preview")} for a in acts]
+        out["action"] = out["actions"][0]  # single-action clients
     return out

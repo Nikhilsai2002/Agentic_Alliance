@@ -16,6 +16,7 @@ from app import clock
 from app.db import get_db
 from app.models import (
     ClinicalReport,
+    Consent,
     Department,
     Encounter,
     EncounterStatus,
@@ -52,6 +53,28 @@ CHOICES = {"A1Cresult": {"", "Norm", ">7", ">8"}, "max_glu_serum": {"", "Norm", 
            "preferred_language": {"en", "hi", "ta", "te", "mr", "bn", "kn", "ml", "gu", "es"}}
 
 
+EMAIL_PATTERN = r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+def set_email(db: Session, patient: Patient, email: str | None, consent: bool | None,
+              user: User) -> None:
+    """Update the patient's email and (when stated) their consent to email reminders."""
+    if email is not None:
+        patient.email = email.strip().lower() or None
+    if consent is None or not patient.email:
+        return
+    latest = db.scalar(select(Consent).where(Consent.patient_id == patient.id,
+                                             Consent.channel == "email")
+                       .order_by(Consent.granted_at.desc(), Consent.id.desc()).limit(1))
+    active = bool(latest and latest.revoked_at is None)
+    if consent and not active:
+        db.add(Consent(patient_id=patient.id, channel="email", language=patient.preferred_language,
+                       purposes=["reminders"], method="front_desk_recorded",
+                       granted_at=clock.now(), granted_by=user.id))
+    elif not consent and active:
+        latest.revoked_at = clock.now()
+
+
 class AdmissionIn(BaseModel):
     mrn: str | None = Field(None, max_length=40, description="Leave empty to generate")
     full_name: str = Field(min_length=2, max_length=120)
@@ -59,6 +82,8 @@ class AdmissionIn(BaseModel):
     gender: str
     age: str
     phone_e164: str | None = Field(None, max_length=20)
+    email: str | None = Field(None, max_length=200, pattern=EMAIL_PATTERN)
+    email_consent: bool = False  # patient agreed to email reminders
     preferred_language: str = "en"
     department_id: int
     ward: str | None = Field(None, max_length=40)
@@ -320,6 +345,8 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
         identity.attach(patient, body.aadhaar)
         db.add(patient)
         db.flush()
+    if body.email:
+        set_email(db, patient, body.email, body.email_consent, user)
 
     fields = body.model_dump(include={
         "age", "gender", "admission_type_id", "admission_source_id", "time_in_hospital",
@@ -377,6 +404,8 @@ class StayIn(BaseModel):
     bed_number: str | None = Field(None, max_length=20)
     discharge_disposition: str | None = Field(None, max_length=60)
     phone_e164: str | None = Field(None, max_length=20)
+    email: str | None = Field(None, max_length=200, pattern=EMAIL_PATTERN)
+    email_consent: bool | None = None
     preferred_language: str | None = None
 
 
@@ -398,6 +427,8 @@ def update_stay(encounter_id: int, body: StayIn, db: Session = Depends(get_db),
     for k in ("phone_e164", "preferred_language"):
         if k in data and data[k] is not None:
             setattr(enc.patient, k, data[k] or None)
+    if "email" in data or "email_consent" in data:
+        set_email(db, enc.patient, data.get("email"), data.get("email_consent"), user)
     audit_chain.record(db, user, "encounter.stay_update", "encounter", enc.id, data)
     db.commit()
     return present.encounter_summary(db, enc)
