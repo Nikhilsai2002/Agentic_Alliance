@@ -115,6 +115,35 @@ def test_governance_switches_features_and_roles(login, db, fake_ai):
     assert admin.get("/api/admin/ai-activity").json()["summary"]["evaluations"] >= 1
 
 
+def test_governance_access_enforced_without_ai_provider(login, db):
+    """Access is decided by AI Governance alone, even with no AI provider configured:
+    an unticked role loses the feature (UI flag off, API refused); ticked roles keep it."""
+    admin = login("admin")
+    cfg = admin.get("/api/admin/ai-governance").json()
+    assert not cfg["provider"]["configured"]
+    assert admin.get("/api/ai/features").json()["features"]["assistant"] is True
+    assert admin.get("/api/assistant/status").status_code == 200
+
+    feats = {k: dict(v) for k, v in cfg["features"].items()}
+    feats["assistant"]["roles"] = [r for r in feats["assistant"]["roles"] if r != "admin"]
+    feats["code_lookup"]["enabled"] = False
+    assert admin.put("/api/admin/ai-governance", json={
+        "enabled": True, "model": cfg["model"], "features": feats}).status_code == 200
+    try:
+        me = admin.get("/api/ai/features").json()
+        assert me["features"]["assistant"] is False and me["ai_available"] is False
+        assert admin.get("/api/assistant/status").status_code == 403
+        assert admin.post("/api/assistant/chat", json={"message": "census"}).status_code == 403
+        # other roles still ticked keep the chatbot (rules mode without a provider)
+        assert login("clinician").get("/api/assistant/status").json()["mode"] == "rules"
+        fd = login("frontdesk")
+        assert fd.get("/api/ai/features").json()["features"]["code_lookup"] is False
+        assert fd.post("/api/icd9/ai-suggest", json={"query": "heart failure"}).status_code == 403
+    finally:
+        admin.put("/api/admin/ai-governance", json={
+            "enabled": cfg["enabled"], "model": cfg["model"], "features": cfg["features"]})
+
+
 def test_approve_discharge_hold_packet_translation(login, db, fake_ai):
     fd, doc, coord = login("frontdesk"), login("clinician"), login("coordinator")
     me = coord.get("/api/auth/me").json()["user"]["id"]

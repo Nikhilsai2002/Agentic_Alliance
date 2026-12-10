@@ -160,7 +160,8 @@ def translate(plan_id: int, body: TranslateIn, db: Session = Depends(get_db),
 def languages(db: Session = Depends(get_db),
               user: User = Depends(require_role(Role.COORDINATOR, Role.CLINICIAN, Role.ADMIN))):
     return {"languages": evaluation.LANGUAGES,
-            "translation_allowed": ai_governance.allowed(db, "translation", user)}
+            "translation_allowed": ai_governance.permitted(db, "translation", user),
+            "ai_available": ai_governance.provider_ready()}
 
 
 class SendIn(BaseModel):

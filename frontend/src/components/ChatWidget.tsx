@@ -10,7 +10,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Bot, ChevronDown, Info, Loader2, MessageCircle, RotateCcw, SendHorizontal, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, api, errorText } from "../api";
+import { AI_FEATURES_CHANGED, ApiError, api, errorText, useAiFeatures } from "../api";
 import type { User } from "../auth";
 import { useTheme } from "../theme";
 
@@ -121,6 +121,9 @@ export function ChatWidget({ user }: { user: User }) {
   const [showInfo, setShowInfo] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Admin → AI Governance: the assistant exists only for roles ticked for it
+  const access = useAiFeatures();
+  const allowed = !!access.data?.features.assistant;
   const { open, messages, conversationId } = state;
 
   useEffect(() => {
@@ -128,9 +131,9 @@ export function ChatWidget({ user }: { user: User }) {
   }, [state, user]);
 
   useEffect(() => {
-    if (!open || status) return;
+    if (!open || status || !allowed) return;
     api<Status>("/api/assistant/status").then(setStatus).catch(() => {});
-  }, [open, status]);
+  }, [open, status, allowed]);
 
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 50);
@@ -164,6 +167,8 @@ export function ChatWidget({ user }: { user: User }) {
           suggestions: r.suggestions ?? [],
         }));
       } catch (e) {
+        // Access was removed while the widget was open: re-check, which hides it
+        if (e instanceof ApiError && e.code === "ai_feature_disabled") window.dispatchEvent(new Event(AI_FEATURES_CHANGED));
         const text = e instanceof ApiError && e.status === 429 ? e.message : errorText(e);
         setState((s) => ({ ...s, messages: [...s.messages, { id: `e${Date.now()}`, sender: "assistant", text, mode: "error" }] }));
       } finally {
@@ -223,6 +228,8 @@ export function ChatWidget({ user }: { user: User }) {
   const awaitingConfirm = messages.some((m) => m.action?.state === "pending");
   const suggestions = awaitingConfirm ? [] : state.suggestions.length ? state.suggestions : status?.suggestions ?? [];
   const firstName = user.first_name || user.full_name.split(" ")[0];
+
+  if (!allowed) return null;
 
   return (
     <>

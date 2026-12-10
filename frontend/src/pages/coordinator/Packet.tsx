@@ -4,7 +4,7 @@ import { Section, useToast } from "../../components/ui";
 import { dateTime } from "../../format";
 import type { EncounterDetail } from "../../types";
 
-interface Langs { languages: Record<string, string>; translation_allowed: boolean }
+interface Langs { languages: Record<string, string>; translation_allowed: boolean; ai_available: boolean }
 interface Sent { channel: string; language: string; to: string; text: string; label: string }
 
 /** Doctor-approved discharge guide: view, translate (governed AI), print, simulated send. */
@@ -75,7 +75,8 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
         </label>
         <span className="spacer" />
         {lang !== "en" && !translation && langs.data && (langs.data.translation_allowed
-          ? <button className="btn" disabled={busy} onClick={translate}>{busy ? "Translating…" : "Translate with AI"}</button>
+          ? <button className="btn" disabled={busy || !langs.data.ai_available} onClick={translate}
+                    title={langs.data.ai_available ? undefined : "No AI provider is configured on the server"}>{busy ? "Translating…" : "Translate with AI"}</button>
           : <span className="muted">Translation is not enabled for your role (Admin → AI Governance).</span>)}
         <button className="btn" disabled={!text} onClick={print}>Print</button>
         <button className="btn" disabled={busy || !text} onClick={() => send("sms")}>Send SMS</button>

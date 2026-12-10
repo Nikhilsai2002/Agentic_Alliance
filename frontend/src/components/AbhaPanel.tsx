@@ -34,7 +34,10 @@ export function AbhaPanel({ fullName, aadhaar, aadhaarOk, gender, age, phone, on
   const [mode, setMode] = useState<"none" | "link" | "create">("none");
   const [abhaId, setAbhaId] = useState("");
   const [agreed, setAgreed] = useState(false);
-  const [mobile, setMobile] = useState(phone.replace(/^\+91/, ""));
+  const fromPhone = (p: string) => p.replace(/^\+91/, "").replace(/\D/g, "").slice(-10);
+  const [mobile, setMobile] = useState(fromPhone(phone));
+  // Follows the patient's mobile as it is typed, until staff edit the ABHA mobile themselves
+  const [mobileEdited, setMobileEdited] = useState(false);
   const [otp, setOtp] = useState<Otp | null>(null);
   const [code, setCode] = useState("");
   const [profile, setProfile] = useState<AbhaProfile | null>(null);
@@ -46,7 +49,7 @@ export function AbhaPanel({ fullName, aadhaar, aadhaarOk, gender, age, phone, on
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { api<Status>("/api/abha/status").then(setStatus).catch(() => setStatus(null)); }, []);
-  useEffect(() => { if (!mobile && phone) setMobile(phone.replace(/^\+91/, "")); }, [phone]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!mobileEdited) setMobile(fromPhone(phone)); }, [phone, mobileEdited]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -168,7 +171,8 @@ export function AbhaPanel({ fullName, aadhaar, aadhaarOk, gender, age, phone, on
             <div className="grid-2" style={{ gap: 8, marginTop: 8, alignItems: "end" }}>
               <label className="field" style={{ marginBottom: 0 }}><span>Aadhaar OTP</span>{otpInput(code, setCode, "Aadhaar OTP")}</label>
               <label className="field" style={{ marginBottom: 0 }}><span>Mobile for ABHA messages</span>
-                <input type="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} placeholder="10-digit mobile" />
+                <input type="tel" inputMode="numeric" maxLength={10} value={mobile} placeholder="10-digit mobile"
+                       onChange={(e) => { setMobileEdited(true); setMobile(e.target.value.replace(/\D/g, "").slice(0, 10)); }} />
               </label>
               <div className="row" style={{ gap: 8 }}>
                 <button type="button" className="btn primary" disabled={busy || code.length !== 6 || mobile.replace(/\D/g, "").length < 10} onClick={createAbha}>{busy ? "Creating…" : "Create ABHA"}</button>

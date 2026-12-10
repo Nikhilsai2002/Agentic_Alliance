@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, errorText, put, useApi } from "../../api";
+import { AI_FEATURES_CHANGED, api, errorText, put, useApi } from "../../api";
 import { ROLE_LABEL, type Role } from "../../auth";
 import { Dialog, Empty, ErrorBox, Field, Loading, PageHeader, Section, StatusChip, Tabs, useToast } from "../../components/ui";
 import { date, dateTime, pct } from "../../format";
@@ -10,6 +10,7 @@ interface Gov {
   enabled: boolean; model: string; models: string[];
   features: Record<string, { enabled: boolean; roles: string[] }>;
   catalogue: Feature[]; role_choices: string[];
+  provider: { name: string; configured: boolean; fallback: { name: string; configured: boolean } };
 }
 
 const TABS = [
@@ -57,6 +58,7 @@ function FeaturesTab() {
       });
       toast("ok", "AI Governance saved and recorded in the audit history");
       reload();
+      window.dispatchEvent(new Event(AI_FEATURES_CHANGED)); // e.g. hide the chatbot right away
     } catch (e) {
       toast("error", errorText(e));
     } finally {
@@ -69,6 +71,13 @@ function FeaturesTab() {
   return (
     <div className="stack">
       <Section title="Features and who may use them" tour="ai-features">
+        {!data.provider.configured && !data.provider.fallback.configured && (
+          <p className="notice warn" role="status">
+            No AI provider is configured (set <code>LLM_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> on the server).
+            Access below is still enforced: a feature is hidden or refused for roles not ticked. Allowed roles get fixed
+            rules and templates instead of AI drafting until a provider is set.
+          </p>
+        )}
         <table className="data">
           <thead><tr><th>Feature</th><th>On</th><th>Allowed roles</th></tr></thead>
           <tbody>{data.catalogue.map((f) => {

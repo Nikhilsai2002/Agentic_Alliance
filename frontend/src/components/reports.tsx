@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { api, errorText, useApi } from "../api";
+import { api, errorText, useAiFeatures } from "../api";
 import { date } from "../format";
 import type { Report } from "../types";
 import { Modal } from "./ds";
@@ -14,7 +14,7 @@ interface AiSummary { bullets: string[]; model: string | null; note: string | nu
 export function ReportViewer({ report, tab, onTab, onClose }: {
   report: Report | null; tab: ViewTab; onTab: (t: ViewTab) => void; onClose: () => void;
 }) {
-  const features = useApi<{ features: Record<string, boolean> }>(report ? "/api/ai/features" : null);
+  const features = useAiFeatures(!!report);
   const aiAllowed = !!features.data?.features.report_summary;
   const [text, setText] = useState<string | null>(null);
   const [ai, setAi] = useState<AiSummary | null>(null);

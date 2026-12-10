@@ -1,5 +1,6 @@
-"""Staff assistant (floating chatbot) API. Every signed-in role may use it; what it can
-read is limited by role and department (services/assistant_tools.py)."""
+"""Staff assistant (floating chatbot) API. Available only to roles ticked for "Staff
+assistant (chatbot)" in Admin → AI Governance (and only while it is on); what it can read is
+limited by role and department (services/assistant_tools.py)."""
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -7,11 +8,16 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import Role, User
 from app.security import require_role
-from app.services import assistant
+from app.services import ai_governance, assistant
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
-ANY_STAFF = require_role(Role.ADMIN, Role.CLINICIAN, Role.COORDINATOR, Role.FRONT_DESK,
-                         Role.LEADER)
+_STAFF = require_role(Role.ADMIN, Role.CLINICIAN, Role.COORDINATOR, Role.FRONT_DESK,
+                      Role.LEADER)
+
+
+def ANY_STAFF(db: Session = Depends(get_db), user: User = Depends(_STAFF)) -> User:
+    ai_governance.require(db, assistant.FEATURE, user)
+    return user
 
 
 class ChatIn(BaseModel):

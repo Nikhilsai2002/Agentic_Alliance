@@ -104,16 +104,27 @@ def provider_ready() -> bool:
     return llm.enabled()
 
 
-def allowed(db: Session, feature: str, user: User | None) -> bool:
+def permitted(db: Session, feature: str, user: User | None) -> bool:
+    """Admin → AI Governance decision alone: the feature is on and the role is ticked.
+
+    This decides whether the feature exists for the user at all (UI shown, API allowed),
+    whether or not an AI provider is configured.
+    """
     cfg = get(db)
     f = cfg["features"].get(feature)
-    if not (provider_ready() and cfg["enabled"] and f and f["enabled"]):
+    if not (cfg["enabled"] and f and f["enabled"]):
         return False
     return user is None or user.role.value in f["roles"]
 
 
+def allowed(db: Session, feature: str, user: User | None) -> bool:
+    """Permitted AND a provider is configured: the AI itself may be called. When permitted
+    but no provider is ready, features fall back to fixed rules and templates."""
+    return provider_ready() and permitted(db, feature, user)
+
+
 def require(db: Session, feature: str, user: User) -> None:
-    if not allowed(db, feature, user):
+    if not permitted(db, feature, user):
         raise HTTPException(403, {"code": "ai_feature_disabled",
                                   "message": f"{FEATURES[feature]['label']} is turned off or not "
                                              "allowed for your role (Admin → AI Governance)"})
@@ -124,5 +135,5 @@ def model(db: Session) -> str:
 
 
 def for_user(db: Session, user: User) -> dict:
-    """What the current user may use (drives which AI buttons the UI shows)."""
-    return {k: allowed(db, k, user) for k in FEATURES}
+    """What the current user may use (drives which AI features the UI shows)."""
+    return {k: permitted(db, k, user) for k in FEATURES}

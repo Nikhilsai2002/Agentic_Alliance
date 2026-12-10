@@ -100,7 +100,9 @@ def test_connection(db: Session = Depends(get_db), _: User = Depends(ADMIN)):
 def my_features(db: Session = Depends(get_db),
                 user: User = Depends(require_role(Role.ADMIN, Role.CLINICIAN, Role.COORDINATOR,
                                                   Role.FRONT_DESK, Role.LEADER))):
-    return {"features": gov.for_user(db, user), "model": gov.model(db) if gov.provider_ready() else None}
+    ready = gov.provider_ready()
+    return {"features": gov.for_user(db, user), "ai_available": ready,
+            "model": gov.model(db) if ready else None}
 
 
 @router.get("/api/admin/ai-activity")

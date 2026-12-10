@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { api, errorText, post, useApi } from "../api";
+import { api, errorText, post, useAiFeatures } from "../api";
 
 export type Slot = "diag_1" | "diag_2" | "diag_3";
 export const SLOT_LABEL: Record<Slot, string> = { diag_1: "Primary", diag_2: "Secondary", diag_3: "Third" };
@@ -145,7 +145,7 @@ export function Icd9Finder() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [canTake, setCanTake] = useState(formsOpen > 0);
-  const features = useApi<{ features: Record<string, boolean> }>(open ? "/api/ai/features" : null);
+  const features = useAiFeatures(open);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -216,6 +216,7 @@ export function Icd9Finder() {
         aiAllowed ? (
           <div style={{ marginTop: 8 }}>
             <button type="button" className="btn small" disabled={busy} onClick={askAi}>{busy ? "Asking AI…" : "Ask AI for likely codes"}</button>
+            {!features.data?.ai_available && !ai && <p className="muted">No AI provider is configured yet, so suggestions will be unavailable.</p>}
             {ai?.error && <p className="muted">AI unavailable: {ai.error}</p>}
             {ai && !ai.error && (ai.items.length ? <><ul className="checklist">{ai.items.map(row)}</ul></> : <p className="muted">The AI found no matching code.</p>)}
           </div>

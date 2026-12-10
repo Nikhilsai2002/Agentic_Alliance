@@ -105,7 +105,9 @@ def evaluate(db: Session, enc: Encounter, user: User) -> dict:
     reports = [{"text": (r.text or "")[:1800]} for r in reports_for(db, enc.patient_id)[:2]
                if r.text]
     # AI Governance (Admin): each generative feature must be on and allowed for this role
-    can = {f: ai_governance.allowed(db, f, user) for f in ai_governance.FEATURES}
+    # (permitted = on + role ticked). Guideline retrieval is local, so its citations show
+    # whenever grounding is permitted; drafting also needs a configured AI provider.
+    can = {f: ai_governance.permitted(db, f, user) for f in ai_governance.FEATURES}
     if not can["guideline_grounding"]:
         guidance = []
     if not can["report_summary"]:
@@ -114,7 +116,8 @@ def evaluate(db: Session, enc: Encounter, user: User) -> dict:
 
     ai_used, ai_error, extra_keys, summary = False, None, [], None
     guide = fallback_guide(enc, ivs)
-    if can["plan_drafting"] or can["discharge_guide"] or can["report_summary"]:
+    if ai_governance.provider_ready() and (
+            can["plan_drafting"] or can["discharge_guide"] or can["report_summary"]):
         catalogue = {k: v[0] for k, v in recommend.CATALOGUE.items()
                      if k not in {iv.intervention_type for iv in ivs}}
         prompt = {

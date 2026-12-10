@@ -75,6 +75,32 @@ export function useApi<T>(path: string | null) {
   return { data, error, loading, reload };
 }
 
+/** Fired after Admin → AI Governance is saved, so open screens re-check their AI features. */
+export const AI_FEATURES_CHANGED = "careguard:ai-features-changed";
+
+export interface AiFeatures {
+  /** Per feature: on and allowed for this user's role (Admin → AI Governance). */
+  features: Record<string, boolean>;
+  /** An AI provider is configured; when false, permitted features use rules and templates. */
+  ai_available: boolean;
+  model: string | null;
+}
+
+/** The current user's AI Governance permissions; refreshes when governance changes. */
+export function useAiFeatures(enabled = true) {
+  const r = useApi<AiFeatures>(enabled ? "/api/ai/features" : null);
+  const { reload } = r;
+  useEffect(() => {
+    window.addEventListener(AI_FEATURES_CHANGED, reload);
+    window.addEventListener("focus", reload); // pick up changes another admin made
+    return () => {
+      window.removeEventListener(AI_FEATURES_CHANGED, reload);
+      window.removeEventListener("focus", reload);
+    };
+  }, [reload]);
+  return r;
+}
+
 export interface Health {
   status: string;
   version: string;
