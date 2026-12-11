@@ -268,6 +268,8 @@ def readmit(db: Session, prev: Encounter, user: User, reason: str, route: str) -
     db.add(enc)
     db.flush()
     enc.encounter_code = encounter_code(db, enc, enc.patient.mrn)
+    from app.services import lab_feed  # local import: lab_feed imports models only
+    lab_feed.attach_safely(db, enc)  # the new stay gets its own simulated lab report
 
     cancelled, resolved = close_previous(db, prev, enc, user)
 

@@ -104,6 +104,8 @@ export interface Driver {
   contribution: number;
   direction: string;
   sentence: string;
+  /** Extra context when the direction may surprise a clinician (e.g. HbA1c tested). */
+  note?: string;
 }
 
 export interface Escalation {

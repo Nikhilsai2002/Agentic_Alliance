@@ -24,6 +24,13 @@ export function toLocalInput(d: Date): string {
   return new Date(d.getTime() - off * 60000).toISOString().slice(0, 16);
 }
 
+/** Patient preferred languages (codes stored on the patient; same list as the server). */
+export const LANGUAGE_NAME: Record<string, string> = {
+  en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu", mr: "Marathi", bn: "Bengali",
+  kn: "Kannada", ml: "Malayalam", gu: "Gujarati", es: "Spanish",
+};
+export const languageName = (code: string | null | undefined) => (code ? LANGUAGE_NAME[code] ?? code : "English");
+
 export const titleCase = (s: string) =>
   s.toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 

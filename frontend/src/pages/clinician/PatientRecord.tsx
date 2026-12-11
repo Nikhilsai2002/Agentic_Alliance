@@ -5,7 +5,7 @@ import { useAuth } from "../../auth";
 import {
   Dialog, Empty, ErrorBox, Field, Loading, PageHeader, RiskBadge, Section, StatusChip, Synthetic, Tabs, useToast,
 } from "../../components/ui";
-import { date, dateTime, OUTCOMES, pct, READINESS, REASONS, titleCase } from "../../format";
+import { date, dateTime, languageName, OUTCOMES, pct, READINESS, REASONS, titleCase } from "../../format";
 import { ReportsPanel } from "../../components/reports";
 import type { Driver, EncounterDetail, FrontDeskRecord, Plan } from "../../types";
 import { EscalationCard } from "../Escalations";
@@ -187,7 +187,7 @@ function Demographics({ d }: { d: EncounterDetail }) {
         <dt>Name</dt><dd>{g.full_name} {g.is_synthetic && <Synthetic />}</dd>
         <dt>Sex</dt><dd>{g.sex ?? "—"}</dd>
         <dt>Age band</dt><dd>{g.age_band ?? "—"}</dd>
-        <dt>Preferred language</dt><dd>{g.preferred_language === "hi" ? "Hindi" : "English"}</dd>
+        <dt>Preferred language</dt><dd>{languageName(g.preferred_language)}</dd>
         <dt>Phone</dt><dd>{g.phone ?? "Not recorded"}</dd>
       </dl>
     </Section>
@@ -297,6 +297,7 @@ function DriverList({ drivers }: { drivers: Driver[] }) {
         <li key={x.feature}>
           <span className="driver-text">
             <span aria-hidden="true">{x.contribution > 0 ? "▲ " : "▼ "}</span>{x.sentence}
+            {x.note && <span className="cell-sub">{x.note}</span>}
           </span>
           <span style={{ display: "flex" }} title={`${x.contribution > 0 ? "+" : ""}${(x.contribution * 100).toFixed(2)} points`}>
             <span className={`driver-bar ${x.contribution > 0 ? "up" : "down"}`} style={{ width: `${(Math.abs(x.contribution) / max) * 100}%` }} />
@@ -324,8 +325,10 @@ function Xai({ d }: { d: EncounterDetail }) {
       <Section title="Plain-language explanation">
         <p>
           For this patient, the model's estimate is pushed up mainly by {up.join(" and ") || "no single factor"}
-          {x.decreases[0] && <>, and pulled down by {x.decreases[0].label.toLowerCase()}</>}. These are the factors this model weighs for this patient's own record;
-          they describe the model's behaviour, not a medical cause, and are not the same for every patient.
+          {x.decreases[0] && <>, and pulled down by {x.decreases[0].label.toLowerCase()}</>}. These come from this patient's own record. A factor is listed
+          only when it clearly moves this patient's score and points the same way as the real readmission rate for this patient's value in past
+          admissions; factors with almost no effect, values not entered for this stay, and effects that only arise in combination with other factors
+          are left out. They describe the model's behaviour, not a medical cause.
         </p>
       </Section>
     </>

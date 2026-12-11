@@ -15,7 +15,8 @@ def test_path_contributions_sum_exactly_to_forest_score(i):
     m = load()
     row = {c: pool_row(i).get(c) for c in RAW_COLUMNS}
     res = explain.explain(m.pipeline, m.metadata, row)
-    total = res["bias"] + sum(d["contribution"] for d in res["drivers"])
+    # The full decomposition is exact; `drivers` is the filtered list shown to staff
+    total = res["bias"] + sum(res["contributions"].values())
     assert total == pytest.approx(score_raw([row])[0]["raw_score"], abs=1e-6)
     assert res["mode"] == "path"
     assert "SHAP-style approximation" in res["label"]

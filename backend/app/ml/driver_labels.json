@@ -15,7 +15,7 @@
     "number_inpatient": {"label": "Inpatient stays in the prior year"},
     "primary_diag_group": {"label": "Primary diagnosis group"},
     "glucose_serum": {"label": "Serum glucose test"},
-    "a1c_result": {"label": "HbA1c result"},
+    "a1c_result": {"label": "HbA1c tested, result"},
     "med_change": {"label": "Diabetes medication change"},
     "diabetes_med": {"label": "On diabetes medication"},
     "insulin": {"label": "Insulin dose direction"}
@@ -33,5 +33,9 @@
   "templates": {
     "up": "{label} ({value}) raises this patient's score",
     "down": "{label} ({value}) lowers this patient's score"
+  },
+  "notes": {
+    "a1c_result:down": "In the historical data, patients whose HbA1c was tested were readmitted less often (about 10% if above 8, against 12.5% when not tested), most likely because their diabetes was being actively managed. The high value itself is not protective.",
+    "a1c_result:up": "In the historical data, patients with this HbA1c result were readmitted more often than average."
   }
 }

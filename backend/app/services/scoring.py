@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app import clock
@@ -81,6 +81,42 @@ def score_encounter(db: Session, enc: Encounter, stage: str = "PRE_DISCHARGE") -
     return pred
 
 
+def refresh_explanations(db: Session) -> int:
+    """Recompute the factors of every latest prediction with the current explainer.
+    Probability, band and model are untouched (same model); only the explanation changes."""
+    model = predict.load()
+    n = 0
+    for pred in db.scalars(select(RiskPrediction).where(RiskPrediction.is_latest.is_(True))):
+        enc = db.get(Encounter, pred.encounter_id)
+        if enc is None:
+            continue
+        exp = explain.explain(model.pipeline, model.metadata,
+                              raw_row(enc, pred.prediction_stage or "PRE_DISCHARGE", db))
+        pred.drivers_json, pred.explainer = exp["drivers"], exp["mode"]
+        n += 1
+    return n
+
+
+def main() -> None:
+    import argparse
+
+    from app.db import SessionLocal
+
+    ap = argparse.ArgumentParser(description="Recompute risk factors for saved scores")
+    ap.add_argument("--refresh-explanations", action="store_true", required=True)
+    ap.add_argument("--dry-run", action="store_true", help="only count, change nothing")
+    args = ap.parse_args()
+    with SessionLocal() as db:
+        print(f"Database: {db.get_bind().url.render_as_string(hide_password=True)}")
+        count = db.scalar(select(func.count(RiskPrediction.id))
+                          .where(RiskPrediction.is_latest.is_(True)))
+        print(f"Saved scores to refresh: {count}")
+        if args.dry_run:
+            return
+        print(f"Refreshed {refresh_explanations(db)} explanations.")
+        db.commit()
+
+
 def to_api(pred: RiskPrediction, base_rate: float) -> dict:
     """PRD §9.3 response shape plus the build-doc additions."""
     drivers = pred.drivers_json or []
@@ -107,3 +143,7 @@ def to_api(pred: RiskPrediction, base_rate: float) -> dict:
             "bands": "Prototype bands, not clinically validated",
         },
     }
+
+
+if __name__ == "__main__":
+    main()

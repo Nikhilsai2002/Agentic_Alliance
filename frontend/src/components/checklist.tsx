@@ -6,6 +6,18 @@ import { StatusChip, useToast } from "./ui";
 
 const OWNER: Record<string, string> = { clinician: "Doctor", coordinator: "Care coordinator" };
 
+/** What each discharge checklist item means, in plain words, shown under its label. */
+export const ITEM_HELP: Record<string, string> = {
+  med_reconciliation: "The doctor compares the medicines taken before admission with the discharge list, so nothing is missed, duplicated or wrongly stopped.",
+  pending_results: "The doctor checks for any test results still awaited and decides who will follow them up after discharge.",
+  follow_up_booked: "A check-up with the doctor or clinic is booked for within 7 days of going home, and the patient knows the date and time.",
+  transport: "The patient has a confirmed way to get home (family, taxi or ambulance) and the pickup time is agreed.",
+  caregiver: "A family member or friend who will help at home is named, and their phone number is recorded so the team can reach them.",
+  teach_back: "Explain the medicines, diet and warning signs, then ask the patient or caregiver to repeat them in their own words to confirm they understood.",
+  messaging_consent: "Ask whether the patient agrees to receive follow-up reminders on WhatsApp or SMS, and record their answer.",
+  emergency_instructions: "Tell the patient which warning signs need urgent help and to call 112, in the language they are most comfortable with.",
+};
+
 /** Which items this user may tick right now (mirrors the server rules). */
 export function canTickItem(role: string | undefined, item: ReadinessItem, d: EncounterDetail): boolean {
   if (d.status !== "ADMITTED" || role !== item.owner_role) return false;
@@ -43,6 +55,7 @@ export function DischargeChecklist({ d, reload, only }: { d: EncounterDetail; re
                 <li key={i.item_key}>
                   <StatusChip status={i.status} label={i.status === "DONE" ? "Done" : i.status === "NA" ? "N/A" : "Open"} />
                   <span className="grow">{i.label}
+                    {ITEM_HELP[i.item_key] && <span className="cell-sub">{ITEM_HELP[i.item_key]}</span>}
                     {i.done_by && <span className="cell-sub">{i.status === "NA" ? "Marked N/A" : "Done"} by {i.done_by}{i.done_at ? ` · ${dateTime(i.done_at)}` : ""}</span>}
                   </span>
                   {canTickItem(user?.role, i, d) && (

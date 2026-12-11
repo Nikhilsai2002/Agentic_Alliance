@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.config import get_settings
-from app.ml import explain_path
+from app.ml import data_rates, explain_path
 from app.ml.features import MEDICATION_COLUMNS
 
 _LABELS_PATH = Path(__file__).resolve().parent.parent / "ml" / "driver_labels.json"
@@ -32,9 +32,26 @@ def _display_value(feature: str, engineered: dict, raw_row: dict) -> str:
     return labels["values"].get(str(v), str(v).replace("_", " "))
 
 
+# "This stay" counts the front desk does not enter: when empty the model uses a typical
+# value, so they are not this patient's own facts and are not listed as factors.
+NOT_ENTERED_SKIP = {"time_in_hospital", "num_lab_procedures", "num_procedures",
+                    "num_medications", "number_diagnoses"}  # same names as the raw inputs
+# Contributions smaller than this (0.2 percentage points of raw score) are noise, not reasons
+MIN_EFFECT = 0.002
+
+
+def _missing(v) -> bool:
+    return v is None or v == "" or (isinstance(v, float) and math.isnan(v))
+
+
 def explain(pipeline, metadata: dict, raw_row: dict, top_n: int = 5) -> dict:
     """Returns the explanation payload. SHAP is used only when configured AND installed;
-    otherwise the path method runs and is labelled honestly."""
+    otherwise the path method runs and is labelled honestly.
+
+    Only this patient's real reasons are listed: a factor needs a contribution of at least
+    MIN_EFFECT, a value actually entered for the stay, and a direction that agrees with the
+    historical readmission rate for this patient's value (data_rates). A disagreeing
+    contribution comes from an interaction with other factors and is counted in `mixed`."""
     mode, fallback_reason = get_settings().explainer, None
     if mode == "shap":
         try:
@@ -46,23 +63,36 @@ def explain(pipeline, metadata: dict, raw_row: dict, top_n: int = 5) -> dict:
 
     res = explain_path.explain(pipeline, metadata, raw_row)
     labels = _labels()
-    drivers = []
+    drivers, mixed = [], []
     for feat, c in res["contributions"].items():
-        if abs(c) < 1e-6:
+        if abs(c) < MIN_EFFECT:
+            continue
+        if feat in NOT_ENTERED_SKIP and _missing(raw_row.get(feat)):
+            continue
+        seen = data_rates.direction(feat, res["engineered"].get(feat))
+        if seen and seen != (1 if c > 0 else -1):
+            mixed.append(labels["features"].get(feat, {}).get("label", feat))
             continue
         direction = "increases_predicted_risk" if c > 0 else "decreases_predicted_risk"
         label = labels["features"].get(feat, {}).get("label", feat)
         value = _display_value(feat, res["engineered"], raw_row)
         tpl = labels["templates"]["up" if c > 0 else "down"]
-        drivers.append({
+        item = {
             "feature": feat, "label": label, "value": value, "contribution": c,
             "direction": direction, "sentence": tpl.format(label=label, value=value),
-        })
+        }
+        note = (labels.get("notes") or {}).get(f"{feat}:{'up' if c > 0 else 'down'}")
+        if note and not (feat == "a1c_result" and value == "not measured"):
+            item["note"] = note
+        drivers.append(item)
     drivers.sort(key=lambda d: abs(d["contribution"]), reverse=True)
     return {
         "mode": mode,
         "label": explain_path.LABEL,
         "scope_note": explain_path.SCOPE_NOTE,
+        "mixed": mixed,
+        # Every factor's contribution, unfiltered: bias + sum == raw score (exact)
+        "contributions": res["contributions"],
         "fallback_reason": fallback_reason,
         "bias": res["bias"],
         "raw_score": res["raw_score"],

@@ -38,6 +38,7 @@ from app.services import (
     report_summary,
     scoping,
 )
+from app.services import lab_feed
 from app.services import readmission as readmission_svc
 
 router = APIRouter(tags=["front desk"])
@@ -382,6 +383,8 @@ def admit(body: AdmissionIn, db: Session = Depends(get_db),
     if db.scalar(select(Encounter).where(Encounter.encounter_code == code)):
         code = f"ENC-{enc.id:05d}"
     enc.encounter_code = code
+    # Simulated lab system: the stay's lab report arrives as soon as the patient is admitted
+    lab_feed.attach_safely(db, enc)
 
     if readmission:
         # Close the loop: 30-day outcome READMITTED, old follow-ups and escalations closed
@@ -468,8 +471,9 @@ async def upload_report(patient_id: int, file: UploadFile = File(...),
                         kind: str = Form("lab"), encounter_id: int | None = Form(None),
                         db: Session = Depends(get_db),
                         user: User = Depends(require_role(Role.COORDINATOR))):
-    """Lab reports and clinical notes are uploaded by the patient's care coordinator (the
-    Front Desk sees the patient's ABHA records instead)."""
+    """Extra documents (outside lab reports, clinical notes) uploaded by the patient's care
+    coordinator. The stay's own lab report arrives from the simulated lab system at
+    admission (services/lab_feed.py)."""
     p = db.get(Patient, patient_id)
     if not p or not any(scoping.can_see(user, e) for e in p.encounters):
         raise HTTPException(404, {"code": "not_found", "message": "Patient not found"})

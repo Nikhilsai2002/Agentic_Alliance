@@ -83,9 +83,7 @@ function FeaturesTab() {
                   <button key={r} type="button" className="chip" aria-pressed={cur.roles.includes(r)} disabled={!cur.enabled}
                           onClick={() => setFeature(f.key, { roles: cur.roles.includes(r) ? cur.roles.filter((x) => x !== r) : [...cur.roles, r] })}>
                     {ROLE_LABEL[r as Role] ?? r}
-                  </button>))}</div>
-                  {(f.roles?.length ?? 0) < data.role_choices.length && (
-                    <span className="cell-sub">Only roles that use this feature are listed.</span>)}</td>
+                  </button>))}</div></td>
               </tr>
             );
           })}</tbody>

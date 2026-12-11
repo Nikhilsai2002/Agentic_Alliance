@@ -7,7 +7,7 @@ import { date, dateTime, toLocalInput } from "../../format";
 import type { EncounterDetail, FollowUp, Intervention, StaffUser } from "../../types";
 import { EscalationCard } from "../Escalations";
 import { PacketSection } from "./Packet";
-import { DischargeChecklist } from "../../components/checklist";
+import { DischargeChecklist, ITEM_HELP } from "../../components/checklist";
 import { ReadmissionBanner, ReadmitButton, ReadmitDecision, SuccessTick } from "../../components/Readmit";
 
 const SYMPTOMS = ["breathless", "chest pain", "swelling", "fever", "dizzy", "pain", "confused", "not eating"];
@@ -142,7 +142,7 @@ function HandoverWizard({ d, canAct, reload, coords }: { d: EncounterDetail; can
           <Section title="What the doctor completed">
             <ul className="checklist">{doctorItems.map((i) => (
               <li key={i.item_key}><StatusChip status={i.status} label={i.status === "DONE" ? "Done" : i.status === "NA" ? "N/A" : "Open"} />
-                <span className="grow">{i.label}{i.done_by && <span className="cell-sub">by {i.done_by}{i.done_at ? ` · ${dateTime(i.done_at)}` : ""}</span>}</span></li>
+                <span className="grow">{i.label}{ITEM_HELP[i.item_key] && <span className="cell-sub">{ITEM_HELP[i.item_key]}</span>}{i.done_by && <span className="cell-sub">by {i.done_by}{i.done_at ? ` · ${dateTime(i.done_at)}` : ""}</span>}</span></li>
             ))}</ul>
             <h3 style={{ margin: "10px 0 4px" }}>Follow-up plan ({actions.length} activities)</h3>
             <ul style={{ margin: 0, paddingLeft: 18 }}>

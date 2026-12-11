@@ -294,7 +294,10 @@ def report_out(r: ClinicalReport, db: Session) -> dict:
     return {"id": r.id, "patient_id": r.patient_id, "encounter_id": r.encounter_id,
             "kind": r.kind, "filename": r.filename, "content_type": r.content_type,
             "size_bytes": r.size_bytes, "indexed": r.chunk_count > 0,
-            "passages": r.chunk_count, "uploaded_by": user_name(db, r.uploaded_by),
+            "passages": r.chunk_count,
+            # No uploader on a lab report = delivered by the (simulated) lab system
+            "uploaded_by": user_name(db, r.uploaded_by) if r.uploaded_by or r.kind != "lab"
+                           else "Lab system (simulated)",
             "created_at": iso(r.created_at),
             "preview": (r.text or "")[:400]}
 

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, post, useApi } from "../../api";
 import { Section, useToast } from "../../components/ui";
-import { dateTime } from "../../format";
+import { dateTime, languageName } from "../../format";
 import type { EncounterDetail } from "../../types";
 
 interface Langs { languages: Record<string, string>; translation_allowed: boolean }
@@ -13,10 +13,33 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
   const toast = useToast();
   const langs = useApi<Langs>("/api/languages");
   const msgs = useApi<{ items: { id: number; channel: string; body: string; language: string; at: string }[] }>(`/api/encounters/${d.id}/messages`);
-  const [lang, setLang] = useState(d.demographics.preferred_language || "en");
+  const preferred = d.demographics.preferred_language || "en";
+  const [lang, setLang] = useState(preferred);
   const [busy, setBusy] = useState(false);
+  const [autoFailed, setAutoFailed] = useState<string | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
-  if (!plan || !["APPROVED", "MODIFIED"].includes(plan.status) || !plan.guide_text) {
+  const ready = !!plan && ["APPROVED", "MODIFIED"].includes(plan.status) && !!plan.guide_text;
+
+  // Open on the patient's preferred language (also when the record loads or changes)
+  useEffect(() => { setLang(preferred); }, [preferred, d.id]);
+
+  // The guide should reach the patient in their own language: translate it automatically
+  // the first time the packet opens, when AI Governance allows translation for this role.
+  const autoTried = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || preferred === "en" || plan!.translations[preferred] || !langs.data?.translation_allowed) return;
+    const key = `${plan!.id}:${preferred}`;
+    if (autoTried.current === key) return;
+    autoTried.current = key;
+    setBusy(true);
+    setAutoFailed(null);
+    post(`/api/care-plans/${plan!.id}/translate`, { language: preferred })
+      .then(() => reload())
+      .catch((e) => setAutoFailed(errorText(e)))
+      .finally(() => setBusy(false));
+  }, [ready, preferred, plan, langs.data, reload]);
+
+  if (!plan || !ready) {
     const approved = !!plan && ["APPROVED", "MODIFIED"].includes(plan.status);
     return <Section title="Discharge packet"><p className="muted">{approved
       ? "The doctor approved the plan without a plain-language discharge guide, so there is nothing to translate or send. Ask the doctor to add one in Discharge review."
@@ -65,6 +88,11 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
 
   return (
     <Section title="Discharge packet" tour="co-packet">
+      <p className="muted" style={{ margin: "0 0 8px" }}>
+        Patient's preferred language: <strong>{languageName(preferred)}</strong>
+        {preferred !== "en" && (plan.translations[preferred] ? " · guide translated" : busy && lang === preferred ? " · translating the guide…" : "")}
+      </p>
+      {autoFailed && lang === preferred && <p className="notice warn">Could not translate into {languageName(preferred)} automatically: {autoFailed}</p>}
       <div className="row" style={{ marginBottom: 8 }}>
         <label className="field" style={{ margin: 0 }}><span>Language</span>
           <select value={lang} onChange={(e) => { setLang(e.target.value); setSent(null); }}>
@@ -81,7 +109,8 @@ export function PacketSection({ d, reload }: { d: EncounterDetail; reload: () =>
         <button className="btn" disabled={busy || !text} onClick={() => send("sms")}>Send SMS</button>
         <button className="btn primary" disabled={busy || !text} onClick={() => send("whatsapp")}>Send WhatsApp</button>
       </div>
-      {text ? <pre className="report-text" style={{ whiteSpace: "pre-wrap" }} lang={lang}>{text}</pre> : <p className="muted">Not translated into this language yet.</p>}
+      {text ? <pre className="report-text" style={{ whiteSpace: "pre-wrap" }} lang={lang}>{text}</pre>
+        : <p className="muted">{busy ? `Translating into ${languageName(lang)}…` : "Not translated into this language yet."}</p>}
       {sent && (
         <div className="phone" aria-label="Simulated phone">
           <div className="phone-head">{sent.channel === "whatsapp" ? "WhatsApp" : "SMS"} · to {sent.to} <span className="sim">SIMULATED</span></div>

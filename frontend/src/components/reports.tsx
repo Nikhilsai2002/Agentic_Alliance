@@ -139,7 +139,7 @@ export function ReportsPanel({ patientId, encounterId, reports, canUpload, onCha
           </div>
         </div>
       )}
-      {!reports.length ? <Empty title="No reports uploaded">{canUpload ? "Upload the patient's lab reports or clinical notes." : "The care coordinator uploads lab reports and clinical notes."}</Empty> : (
+      {!reports.length ? <Empty title="No reports yet">Lab reports arrive automatically from the lab system when the patient is admitted.{canUpload ? " You can also upload outside reports or clinical notes." : ""}</Empty> : (
         <table className="data" style={{ marginTop: 12 }}>
           <thead><tr><th>Report</th><th>Type</th><th>Status</th><th>Uploaded</th><th></th></tr></thead>
           <tbody>{reports.map((r) => (
