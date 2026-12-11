@@ -19,9 +19,10 @@ import datetime as dt
 import html
 import uuid
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app import clock
@@ -31,6 +32,7 @@ from app.models import (
     Consent,
     Encounter,
     EncounterStatus,
+    Intervention,
     MessageEvent,
     MessageStatus,
     Outcome,
@@ -110,13 +112,33 @@ def _consented(db: Session, patient: Patient) -> bool:
     return bool(latest and latest.revoked_at is None and "reminders" in (latest.purposes or []))
 
 
-def _next_booked(db: Session, enc: Encounter, days_ahead: int | None) -> Appointment | None:
+# Follow-up activities the coordinator schedules in the discharge wizard: when no booked
+# appointment record exists, the scheduled visit time of one of these is the appointment.
+APPOINTMENT_ACTIVITIES = ("follow_up_appointment", "appointment_confirmation")
+
+
+def _next_booked(db: Session, enc: Encounter, days_ahead: int | None):
     now = clock.now()
     q = select(Appointment).where(Appointment.encounter_id == enc.id,
                                   Appointment.status == "BOOKED", Appointment.starts_at >= now)
     if days_ahead:
         q = q.where(Appointment.starts_at <= now + dt.timedelta(days=days_ahead))
-    return db.scalar(q.order_by(Appointment.starts_at).limit(1))
+    appt = db.scalar(q.order_by(Appointment.starts_at).limit(1))
+    if appt:
+        return appt
+    when = func.coalesce(Intervention.scheduled_for, Intervention.due_at)
+    q = select(Intervention, when).where(
+        Intervention.encounter_id == enc.id,
+        Intervention.intervention_type.in_(APPOINTMENT_ACTIVITIES),
+        Intervention.status.in_(workflow.ACTIVE_STATUSES), when >= now)
+    if days_ahead:
+        q = q.where(when <= now + dt.timedelta(days=days_ahead))
+    prefer = case((Intervention.intervention_type == APPOINTMENT_ACTIVITIES[0], 0), else_=1)
+    row = db.execute(q.order_by(prefer, when).limit(1)).first()
+    if not row:
+        return None
+    starts = row[1] if row[1].tzinfo else row[1].replace(tzinfo=dt.UTC)
+    return SimpleNamespace(id=None, starts_at=starts, location=None, activity_id=row[0].id)
 
 
 def _last_missed(db: Session, enc: Encounter) -> Appointment | None:

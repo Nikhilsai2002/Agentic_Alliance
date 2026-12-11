@@ -21,11 +21,13 @@ FEATURES = {
         "description": "During Evaluate for discharge, the AI explains each planned action and "
                        "may add up to two actions from the approved catalogue, each citing a "
                        "hospital guideline. The doctor approves or edits.",
+        "roles": ["clinician"],  # only doctors evaluate
         "default_roles": ["clinician"]},
     "discharge_guide": {
         "label": "Discharge guide drafting",
         "description": "The AI drafts the plain-language discharge guide for the doctor to edit "
                        "and approve. Off: a fixed template is used.",
+        "roles": ["clinician"],  # the doctor drafts and approves the guide
         "default_roles": ["clinician"]},
     "report_summary": {
         "label": "Uploaded report summaries",
@@ -33,29 +35,34 @@ FEATURES = {
                        "findings, shown in the report viewer to every role ticked here, and "
                        "in the doctor's discharge review. Off: staff read the extracted text "
                        "and the original only.",
+        "roles": ["front_desk", "clinician", "coordinator", "admin"],  # report viewers
         "default_roles": ["clinician"]},
     "guideline_grounding": {
         "label": "Guideline grounding (knowledge base)",
         "description": "Relevant passages from the hospital guideline library are retrieved and "
                        "given to the AI, and shown to the doctor as citations.",
+        "roles": ["clinician"],  # used when the doctor evaluates
         "default_roles": ["clinician"]},
     "translation": {
         "label": "Discharge guide translation",
         "description": "Translation of the approved guide into regional languages.",
-        "default_roles": ["coordinator", "clinician"]},
+        "roles": ["coordinator"],  # the coordinator translates the approved guide
+        "default_roles": ["coordinator"]},
     "code_lookup": {
         "label": "ICD-9 code finder (AI suggestions)",
         "description": "When a typed disease is not found in the ICD-9 dictionary, the AI "
                        "suggests likely codes. Only codes that exist in the dictionary are "
                        "shown; staff confirm before use. The dictionary search itself is "
                        "always available.",
+        "roles": ["front_desk", "clinician"],  # the ICD-9 finder is on their screens
         "default_roles": ["front_desk", "clinician"]},
     "assistant": {
         "label": "Staff assistant (chatbot)",
-        "description": "The AI understands questions in the floating assistant and writes the "
-                       "answer from read-only, role-scoped data. Names and MRNs are replaced by "
-                       "tokens before anything is sent. Off, or for roles not ticked: the "
-                       "assistant still answers with fixed rules and templates (no AI).",
+        "description": "CareBot (Ask CareBot in the sidebar) and its agents answer from "
+                       "read-only, role-scoped data and prepare actions for staff to confirm. "
+                       "Names and MRNs are replaced by tokens before anything is sent. Off, or "
+                       "for roles not ticked: CareBot is hidden and its API refuses that role.",
+        "roles": ["front_desk", "clinician", "coordinator", "admin", "leader"],
         "default_roles": ["front_desk", "clinician", "coordinator", "admin", "leader"]},
 }
 ROLE_CHOICES = [Role.FRONT_DESK.value, Role.CLINICIAN.value, Role.COORDINATOR.value,
@@ -84,8 +91,15 @@ def get(db: Session) -> dict:
         for k, v in (saved.get("features") or {}).items():
             if k in cfg["features"]:
                 cfg["features"][k] = {"enabled": bool(v.get("enabled", True)),
-                                      "roles": [r for r in v.get("roles", []) if r in ROLE_CHOICES]}
+                                      "roles": applicable(k, v.get("roles", []))}
     return cfg
+
+
+def applicable(feature: str, roles) -> list[str]:
+    """Keep only roles that can use this feature at all (a role with no screen for it
+    cannot be given it)."""
+    allowed_here = FEATURES[feature]["roles"]
+    return [r for r in ROLE_CHOICES if r in allowed_here and r in (roles or [])]
 
 
 def save(db: Session, cfg: dict, user: User) -> dict:
@@ -104,19 +118,35 @@ def provider_ready() -> bool:
     return llm.enabled()
 
 
-def allowed(db: Session, feature: str, user: User | None) -> bool:
+def permitted(db: Session, feature: str, user: User | None) -> bool:
+    """What the admin set: master switch on, feature on, and the user's role ticked."""
     cfg = get(db)
     f = cfg["features"].get(feature)
-    if not (provider_ready() and cfg["enabled"] and f and f["enabled"]):
+    if not (cfg["enabled"] and f and f["enabled"]):
         return False
     return user is None or user.role.value in f["roles"]
 
 
+def allowed(db: Session, feature: str, user: User | None) -> bool:
+    """Permitted by the admin and an AI provider is configured."""
+    return provider_ready() and permitted(db, feature, user)
+
+
+def _denied(feature: str) -> HTTPException:
+    return HTTPException(403, {"code": "ai_feature_disabled",
+                               "message": f"{FEATURES[feature]['label']} is turned off or not "
+                                          "allowed for your role (Admin → AI Governance)"})
+
+
 def require(db: Session, feature: str, user: User) -> None:
     if not allowed(db, feature, user):
-        raise HTTPException(403, {"code": "ai_feature_disabled",
-                                  "message": f"{FEATURES[feature]['label']} is turned off or not "
-                                             "allowed for your role (Admin → AI Governance)"})
+        raise _denied(feature)
+
+
+def require_permitted(db: Session, feature: str, user: User) -> None:
+    """For features that still work without an AI provider (CareBot falls back to rules)."""
+    if not permitted(db, feature, user):
+        raise _denied(feature)
 
 
 def model(db: Session) -> str:
@@ -124,5 +154,6 @@ def model(db: Session) -> str:
 
 
 def for_user(db: Session, user: User) -> dict:
-    """What the current user may use (drives which AI buttons the UI shows)."""
-    return {k: allowed(db, k, user) for k in FEATURES}
+    """What the current user may use (drives which AI buttons the UI shows). CareBot only
+    needs the admin's permission: without a provider it answers with fixed rules."""
+    return {k: (permitted if k == "assistant" else allowed)(db, k, user) for k in FEATURES}

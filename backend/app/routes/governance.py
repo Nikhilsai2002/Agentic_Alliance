@@ -72,7 +72,7 @@ def put_governance(body: GovernanceIn, db: Session = Depends(get_db), user: User
     cfg = {"enabled": body.enabled,
            "model": body.model if body.model in gov.MODELS else before["model"],
            "features": {k: {"enabled": v.enabled,
-                            "roles": [r for r in v.roles if r in gov.ROLE_CHOICES]}
+                            "roles": gov.applicable(k, v.roles)}
                         for k, v in body.features.items() if k in gov.FEATURES}}
     after = gov.save(db, cfg, user)
     audit_chain.record(db, user, "settings.ai_governance.update", "app_setting", gov.KEY,

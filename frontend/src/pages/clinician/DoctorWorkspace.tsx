@@ -4,6 +4,7 @@ import { Dialog, Field, RiskBadge, Section, StatusChip, useToast } from "../../c
 import { dateTime, pct } from "../../format";
 import type { EncounterDetail, Intervention } from "../../types";
 import { DischargeChecklist } from "../../components/checklist";
+import { useAiFeature } from "../../hooks/useAiFeatures";
 
 interface Row { id?: number; keep: boolean; description: string; due_offset_days: number; rationale?: string | null; custom?: boolean }
 
@@ -17,6 +18,9 @@ const STATUS_TEXT: Record<string, string> = {
 export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; reload: () => void; canAct: boolean }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  // AI Governance: hide stored AI output once the feature is off for this role
+  const showSummary = useAiFeature("report_summary");
+  const showCitations = useAiFeature("guideline_grounding");
   const plan = d.plan;
   const pending = !!plan && plan.status === "PENDING";
   const [rows, setRows] = useState<Row[]>([]);
@@ -129,14 +133,14 @@ export function DoctorWorkspace({ d, reload, canAct }: { d: EncounterDetail; rel
         </div>
       )}
 
-      {plan && (plan.report_summary || plan.citations.length > 0) && (
+      {plan && ((showSummary && plan.report_summary) || (showCitations && plan.citations.length > 0)) && (
         <div className="grid-2">
-          {plan.report_summary && (
+          {showSummary && plan.report_summary && (
             <Section title="From the uploaded reports">
               <pre className="report-text" style={{ whiteSpace: "pre-wrap" }}>{plan.report_summary}</pre>
             </Section>
           )}
-          {plan.citations.length > 0 && (
+          {showCitations && plan.citations.length > 0 && (
             <Section title="Hospital guidance used">
               <ul className="checklist">{plan.citations.map((c) => (
                 <li key={c.tag}><span className="badge neutral">{c.tag}</span><span className="grow"><strong>{c.title}</strong> · passage {c.passage}

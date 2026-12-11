@@ -39,6 +39,7 @@ import { api, post, useApi } from "./api";
 import { AuthProvider, ROLE_LABEL, useAuth, type Role } from "./auth";
 import { ServerGate } from "./components/ServerGate";
 import { ChatWidget, openAssistant } from "./components/ChatWidget";
+import { useAiFeatures } from "./hooks/useAiFeatures";
 import { Avatar, DashboardSkeleton, SyntheticBadge, ThemeToggle, ToastProvider } from "./components/ds";
 import { ThemeProvider, useTheme } from "./theme";
 import { LoginPage } from "./pages/Login";
@@ -555,6 +556,9 @@ function Shell({ health }: { health: Health }) {
   const [tourOpen, setTourOpen] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
+  // Admin -> AI Governance: CareBot only appears for roles allowed to use it
+  const aiFeatures = useAiFeatures(user?.id);
+  const carebotOn = !!aiFeatures?.assistant;
   // Set when someone signs out on purpose: the next person starts at /login with no
   // "return to" page, so they never land on the previous user's screen.
   const signedOut = useRef(false);
@@ -668,8 +672,8 @@ function Shell({ health }: { health: Health }) {
             )}
           </div>
 
-          {/* Ask CareBot */}
-          <div className={`shrink-0 pb-3 ${collapsed ? "px-4" : "px-3"}`}>
+          {/* Ask CareBot (only for roles allowed in AI Governance) */}
+          {carebotOn && <div className={`shrink-0 pb-3 ${collapsed ? "px-4" : "px-3"}`}>
             <RailTip label="Ask CareBot…" show={collapsed}>
               <button
                 type="button"
@@ -695,7 +699,7 @@ function Shell({ health }: { health: Health }) {
                 </span>
               </button>
             </RailTip>
-          </div>
+          </div>}
 
           {/* Navigation */}
           <nav className={`flex-1 overflow-y-auto overflow-x-hidden py-1 ${collapsed ? "px-4 space-y-2" : "px-3 space-y-4"}`}>
@@ -945,7 +949,7 @@ function Shell({ health }: { health: Health }) {
       <ScrollManager />
       {(user.role === "front_desk" || user.role === "clinician") && <Icd9Finder />}
       {/* CareBot: outside <Routes>, so it keeps its conversation across every screen */}
-      <ChatWidget key={user.id} user={user} />
+      {carebotOn && <ChatWidget key={user.id} user={user} />}
       {tourOpen && <Tour steps={tourSteps(user.role, user.full_name)} onClose={closeTour} />}
     </div>
   );

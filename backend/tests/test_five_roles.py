@@ -213,3 +213,48 @@ def test_report_upload_rejects_bad_files(login, db):
                                 ).status_code == 403
     assert db.scalar(select(User).where(User.username == "frontdesk"))
     io.BytesIO()
+
+
+def test_assistant_follows_ai_governance_roles(login):
+    """Untick a role for the Staff assistant: CareBot is hidden for it and its API refuses."""
+    admin = login("admin")
+    cfg = admin.get("/api/admin/ai-governance").json()
+    feats = {k: {"enabled": v["enabled"], "roles": v["roles"]} for k, v in cfg["features"].items()}
+    assert admin.get("/api/ai/features").json()["features"]["assistant"] is True
+    feats["assistant"]["roles"] = [r for r in feats["assistant"]["roles"] if r != "admin"]
+    assert admin.put("/api/admin/ai-governance", json={
+        "enabled": True, "model": cfg["model"], "features": feats}).status_code == 200
+    assert admin.get("/api/ai/features").json()["features"]["assistant"] is False
+    assert admin.get("/api/assistant/status").status_code == 403
+    r = admin.post("/api/assistant/chat", json={"message": "How many patients?"})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "ai_feature_disabled"
+    coord = login("coordinator")  # still ticked: unaffected
+    assert coord.get("/api/ai/features").json()["features"]["assistant"] is True
+    assert coord.post("/api/assistant/chat", json={"message": "hello"}).status_code == 200
+    feats["assistant"]["enabled"] = False  # feature off: nobody gets it
+    admin.put("/api/admin/ai-governance", json={"enabled": True, "model": cfg["model"],
+                                                "features": feats})
+    assert coord.post("/api/assistant/chat", json={"message": "hello"}).status_code == 403
+    admin.put("/api/admin/ai-governance", json={  # restore for the other tests
+        "enabled": True, "model": cfg["model"],
+        "features": {k: {"enabled": v["enabled"], "roles": v["roles"]}
+                     for k, v in cfg["features"].items()}})
+
+
+def test_features_list_only_roles_that_can_use_them(login):
+    admin = login("admin")
+    cfg = admin.get("/api/admin/ai-governance").json()
+    cat = {f["key"]: f["roles"] for f in cfg["catalogue"]}
+    assert cat["plan_drafting"] == ["clinician"] and cat["translation"] == ["coordinator"]
+    assert "leader" not in cat["report_summary"] and len(cat["assistant"]) == 5
+    feats = {k: {"enabled": v["enabled"], "roles": ["front_desk", "clinician", "admin"]}
+             for k, v in cfg["features"].items()}
+    saved = admin.put("/api/admin/ai-governance", json={
+        "enabled": True, "model": cfg["model"], "features": feats}).json()["features"]
+    assert saved["plan_drafting"]["roles"] == ["clinician"]  # front desk/admin dropped
+    assert saved["translation"]["roles"] == []
+    assert login("frontdesk").get("/api/ai/features").json()["features"]["plan_drafting"] is False
+    admin.put("/api/admin/ai-governance", json={  # restore
+        "enabled": True, "model": cfg["model"],
+        "features": {k: {"enabled": v["enabled"], "roles": v["roles"]}
+                     for k, v in cfg["features"].items()}})

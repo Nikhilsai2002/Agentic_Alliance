@@ -4,8 +4,9 @@ import { api, errorText, put, useApi } from "../../api";
 import { ROLE_LABEL, type Role } from "../../auth";
 import { Dialog, Empty, ErrorBox, Field, Loading, PageHeader, Section, StatusChip, Tabs, useToast } from "../../components/ui";
 import { date, dateTime, pct } from "../../format";
+import { announceAiGovernanceChanged } from "../../hooks/useAiFeatures";
 
-interface Feature { key: string; label: string; description: string; default_roles: string[] }
+interface Feature { key: string; label: string; description: string; default_roles: string[]; roles?: string[] }
 interface Gov {
   enabled: boolean; model: string; models: string[];
   features: Record<string, { enabled: boolean; roles: string[] }>;
@@ -56,6 +57,7 @@ function FeaturesTab() {
         features: draft!.features,
       });
       toast("ok", "AI Governance saved and recorded in the audit history");
+      announceAiGovernanceChanged(); // menus and AI buttons update without a reload
       reload();
     } catch (e) {
       toast("error", errorText(e));
@@ -77,11 +79,13 @@ function FeaturesTab() {
               <tr key={f.key}>
                 <td><span className="cell-strong">{f.label}</span><span className="cell-sub">{f.description}</span></td>
                 <td><input type="checkbox" aria-label={`${f.label} on`} checked={cur.enabled} onChange={(e) => setFeature(f.key, { enabled: e.target.checked })} /></td>
-                <td><div className="chip-row">{data.role_choices.map((r) => (
+                <td><div className="chip-row">{(f.roles ?? data.role_choices).map((r) => (
                   <button key={r} type="button" className="chip" aria-pressed={cur.roles.includes(r)} disabled={!cur.enabled}
                           onClick={() => setFeature(f.key, { roles: cur.roles.includes(r) ? cur.roles.filter((x) => x !== r) : [...cur.roles, r] })}>
                     {ROLE_LABEL[r as Role] ?? r}
-                  </button>))}</div></td>
+                  </button>))}</div>
+                  {(f.roles?.length ?? 0) < data.role_choices.length && (
+                    <span className="cell-sub">Only roles that use this feature are listed.</span>)}</td>
               </tr>
             );
           })}</tbody>

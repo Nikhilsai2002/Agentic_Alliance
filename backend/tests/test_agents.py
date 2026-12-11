@@ -12,10 +12,13 @@ from app import clock
 from app.config import get_settings
 from app.models import (
     Appointment,
+    CarePlan,
     Consent,
     EncounterStatus,
     Escalation,
     FollowUpRecord,
+    Intervention,
+    InterventionStatus,
     ScheduledMessage,
     User,
 )
@@ -340,3 +343,24 @@ def test_claude_without_credit_moves_the_request_to_groq(login, db, claude, monk
     assert "prepare_email_reminders" in seen[0] and "outreach_agent" not in seen[0]
     assert m["actions"][0]["type"] == "send_email_reminders"
     assert "**" not in m["text"] and "Confirm" in m["text"]
+
+
+def test_reminder_uses_the_follow_up_visit_scheduled_in_the_wizard(db):
+    """Patients created through the app have no appointment record: the follow-up visit
+    the coordinator scheduled in the discharge wizard is the appointment."""
+    enc = _patient(db, appt_days=None)
+    plan = CarePlan(encounter_id=enc.id, actions_json=[])
+    db.add(plan)
+    db.flush()
+    visit = clock.now() + dt.timedelta(days=2)
+    db.add(Intervention(plan_id=plan.id, encounter_id=enc.id,
+                        intervention_type="follow_up_appointment",
+                        description="Follow-up appointment within 7 days",
+                        status=InterventionStatus.ASSIGNED, due_at=visit + dt.timedelta(days=1),
+                        scheduled_for=visit))
+    db.commit()
+    suresh = db.query(User).filter_by(username="suresh").one()
+    b = patient_email.build(db, suresh, "appointment_reminder")
+    c = next(c for c in b.eligible if c.enc.id == enc.id)
+    assert patient_email.when_text(c.appointment.starts_at) == patient_email.when_text(visit)
+    assert patient_email.when_text(visit)[0] in c.text
